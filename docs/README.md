@@ -17,8 +17,10 @@ rationale. **historical record** — a dated snapshot (audit/proposal), not mean
 | `US_EQUITIES_EXPANSION_PLAN.md` | live | US collection buildout; Phase 6 (full-universe scale-up) in progress |
 | `US_DATASET_BUILD_PLAN.md` | live | Stage 2 US dataset build; full 3,134-ticker run not yet completed end-to-end |
 | `US_COLLECTOR_FIX_PLAN.md` | live | consolidated US collector bug list; most items closed, a few (universe-scope, staleness policy) still open |
+| `US_COLLECTOR_ARCHITECTURE.md` | live | reference guide: how the US collector actually works today (crosswalk/universe, 4-tier fundamentals waterfall, Stage 2 US-specific pieces) |
 | `PORTFOLIO_IMPROVEMENT_PLAN.md` | live | active Stage 3 research log — **read its STOP banner first** |
 | `BOLSAI_EXIT_PLAN.md` | done | moved BR collection off the paid BolsAI default onto free sources |
+| `DATA_VENDORS_OVERVIEW.md` | live | per-vendor reference catalog: role, how to invoke, known errors/gaps, cross-refs |
 | `DATA_COLLECTION_REORGANIZATION_PLAN.md` | done | `src/data_collection/` market-namespacing (`br/`/`us/`/`cvm/`/`sec/`) |
 | `PORTFOLIO_ARCHITECTURE_PROPOSAL.md` | historical record | Stage 3 "what to build" — pre-implementation design; superseded by the actual code + the improvement plan's live findings |
 | `PORTFOLIO_IMPLEMENTATION_PLAN.md` | historical record | Stage 3 "how it was built," grounded in the tree as of 2026-07-24 |
