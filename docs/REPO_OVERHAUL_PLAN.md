@@ -118,7 +118,7 @@ Tudo continua recuperável no histórico. *Fora:* `scripts/inspect/` e `br/stats
 
 ## Resultados e desvios (2026-12-23)
 
-Fases 0 a 7 feitas, sem commit. A Fase 8 espera o seu ok.
+Fases 0 a 8 feitas.
 
 **Bugs reais corrigidos**
 
@@ -159,10 +159,41 @@ Fases 0 a 7 feitas, sem commit. A Fase 8 espera o seu ok.
 
 ## Fase 8: Atualizar os dados (com seu ok na hora)
 
-- [ ] `python -m src.data_collection.refresh --market br`: traz de agosto até hoje, de graça.
-- [ ] Rebuild BR, `scale_features` e a suíte completa com dados.
-- [ ] Comparar com a referência só até 2026-08-24. Diferenças esperadas: ajustes por novos dividendos/splits e datas reais de entrega. Qualquer outra é investigada.
-- [ ] Merge em `main` e fechamento dos PRs #2 e #3 (Copilot, sem mudanças).
+- [x] `python -m src.data_collection.refresh --market br`: traz de agosto até hoje, de graça.
+- [x] Rebuild BR, `scale_features` e a suíte completa com dados.
+- [x] Comparar com a referência só até 2026-08-24. Diferenças esperadas: ajustes por novos dividendos/splits e datas reais de entrega. Qualquer outra é investigada.
+- [x] Merge em `main` e fechamento dos PRs #2 e #3 (Copilot, sem mudanças).
+
+### Resultados da Fase 8 (2026-12-23)
+
+**Coleta:** preços até 2026-12-22, fundamentos até 2026-09-30, dois tickers novos (FASA3, SNSY6). Nenhuma linha perdida.
+Dois ajustes no coletor: papéis mortos há mais de 120 dias não contam como falha seguida, e os splits são baixados em
+paralelo.
+
+**A comparação achou dois bugs antigos**
+
+- **Volume com lookahead.** O volume do Yahoo já vem ajustado por split, e só o preço era desfeito. `traded_amount`
+  carregava os splits futuros: 33,6% das linhas comparáveis erravam mais de 1,5x contra o BolsAI, agora 5,7%. O universo
+  líquido concorda com o do BolsAI em 96,1%, antes 89,8%.
+- **Número de ações arbitrário.** A CVM republica contagens antigas já ajustadas por splits posteriores, e uma ordenação
+  instável escolhia a versão. Agora vale a primeira entregue.
+
+**Efeito na pesquisa:** o sinal de alpha some (rank-IC de 0,048 para 0,003) e o equal-weight de 2011 a 2026-08 cai de 10,0%
+para 4,9% ao ano. Detalhes no topo de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
+
+**Outras diferenças até 2026-08-24**
+
+- 33.191 linhas a mais: os dois tickers novos e o histórico que faltava de dez papéis (CTAX3, TEKA3, TEKA4, RSID3 e outros).
+- `adj_*` de 137 tickers, por dividendos e splits novos.
+- Colunas relativas ao setor, porque a média dos pares muda com os tickers novos.
+
+**Testes com dados:** as mesmas 12 falhas de antes, nenhuma nova.
+
+**Fica em aberto**
+
+- Preços e volumes antes de 2008 continuam ruins: cotação por lote de mil e duas bases de preço misturadas (CGAS3, BRKM5).
+  O piso em 2010 (P6 do plano BR) resolveria.
+- Número de ações ainda errado em torno de muitos splits (`test_instrument_basis.py`).
 
 ---
 

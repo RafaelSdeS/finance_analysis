@@ -59,8 +59,8 @@ ruff check .
 
 Nothing under `data/` is versioned; a fresh clone starts with Stage 1.
 
-- **BR:** 1,299 price files (delisted companies included), 581 fundamentals files and macro series. Prices end on
-  2026-08-24, fundamentals on 2026-06-30. Tag `data-br-2026-08-26` keeps this copy.
+- **BR:** 1,301 price files (delisted companies included), 586 fundamentals files and macro series. Last refresh
+  2026-12-23. Tag `data-br-2026-08-26` keeps an earlier copy, with prices to 2026-08-24.
 - **US:** code validated on 500 tickers; the raw data needs a new collection (yfinance, SEC EDGAR, FRED).
 
 ## Visualization

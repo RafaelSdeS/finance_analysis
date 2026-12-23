@@ -94,13 +94,14 @@ Nothing under `data/` is versioned.
 
 | Path | Content | If lost |
 |---|---|---|
-| `data/raw/br/` | 1,299 price and 581 fundamentals files, dividends, macro, CVM cache | Free sources rebuild most of it. **Delisted prices need paid BolsAI calls**, so keep a backup |
+| `data/raw/br/` | 1,301 price and 586 fundamentals files, dividends, macro, CVM cache | Free sources rebuild most of it. **Delisted prices need paid BolsAI calls**, so keep a backup |
 | `data/raw/us/` | empty today | Free re-collection (yfinance, SEC, FRED) |
 | `data/processed/` | datasets, manifests, `split_config.json`, `dataset_v{N}/` snapshots, scalers | Rebuild |
 | `artifacts/` | logs, checkpoints, backtest runs, `trials.csv` | Backtest history is not rebuildable |
 
-- Last versioned copy of the BR raw data: tag `data-br-2026-08-26` (`git restore --source=data-br-2026-08-26 -- data/raw/br`).
-  Prices there end on 2026-08-24, fundamentals on 2026-06-30.
+- BR data on disk was refreshed on 2026-12-23: prices to 2026-12-22, fundamentals to 2026-09-30.
+- Last versioned copy: tag `data-br-2026-08-26` (`git restore --source=data-br-2026-08-26 -- data/raw/br`), prices to
+  2026-08-24. It holds every delisted ticker's history.
 - Delete `artifacts/checkpoints/` together with the raw files it describes. A stale checkpoint makes the
   collector fetch only the tail and write a truncated file without an error.
 - A missing file means "not collected", not "zero". `has_dividends` records this in the dataset.

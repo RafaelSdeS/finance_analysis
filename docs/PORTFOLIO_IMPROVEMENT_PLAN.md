@@ -12,6 +12,17 @@ game specifically. Excess-CDI Sharpe stays as a **diagnostic** (it's the honest 
 out ~12%/yr of free carry), but it is no longer the sole optimization target. See Phase V for
 how the objective is now stated and validated.
 
+> ## 🛑 Every number below predates 2026-12-23 and comes from a universe with lookahead.
+> Yahoo's volume is split-adjusted and was stored as raw, so `traded_amount` was multiplied by each
+> ticker's *future* split factor. Companies split after they rise, so the top-50 liquid universe
+> favoured future winners: that factor alone has a rank correlation of 0.27 with the next year's return,
+> positive in 59 of 59 quarters since 2011. With the volume fixed:
+> - rank-IC falls from 0.048 to 0.003 (after 2011: 0.048 to -0.006). Putting back only the old universe
+>   restores 0.049; putting back only the old volume features does not.
+> - equal-weight from 2011 to 2026-08 falls from 10.0% to 4.9% a year (BOVA11 6.3%, CDI 9.9%).
+>
+> Results that include years before 2008 are also inflated by fake price jumps of 100x (CGAS3, BRKM5, ENGI3).
+
 > ## 🛑 STOP — read Phase V before acting on ANY number in this document.
 > A deflated-Sharpe check on 2026-07-26 found that the Phase 1/3 conclusions
 > ("0.60/0.75 strictly dominates", "Gate D passes") **do not survive correction for the ~16

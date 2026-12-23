@@ -40,6 +40,9 @@ company_info, macro, dividends ────────────────�
 - `sector` is a static join like `status`. Dropping both is not enough: eight columns derive from `sector`
   (`*_zscore_sector`, `div_yield_sector_percentile`, `momentum_vs_sector_*`). `LOOKAHEAD_TAINTED_COLS` lists them all.
 
+- `traded_amount` ranks the liquid universe, so any error in it that depends on later events is lookahead. It is
+  `close * volume` for Yahoo rows. Before 2008 it can be 1000x too high, since B3 quoted many stocks per lot of 1,000.
+
 ## Splits, renames, deaths
 
 - **Order matters:** splits are repaired under each company's original name, then renamed legs are spliced.
