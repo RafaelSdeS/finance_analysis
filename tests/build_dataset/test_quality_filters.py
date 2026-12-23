@@ -212,6 +212,16 @@ def test_drop_orphan_prefix_rows() -> None:
     assert (result["ticker"] == "OTHER3").sum() == 1, "unrelated ticker must be untouched"
 
 
+def test_drop_rows_before_floor() -> None:
+    prices = pd.DataFrame({
+        "ticker": ["OLD3", "BOTH3", "BOTH3", "NEW3"],
+        "trade_date": pd.to_datetime(["2007-03-12", "2009-12-30", "2010-01-01", "2020-01-02"]),
+    })
+    kept, gone = qf.drop_rows_before_floor(prices)
+    assert kept["ticker"].tolist() == ["BOTH3", "NEW3"], "the floor date itself is kept"
+    assert gone == ["OLD3"]
+
+
 def test_filter_excessive_filing_lag_drops_only_over_threshold() -> None:
     """Rows filed more than max_lag_days late are dropped; rows within the
     threshold and rows with unknown (NaN) lag -- statutory fallback, no real

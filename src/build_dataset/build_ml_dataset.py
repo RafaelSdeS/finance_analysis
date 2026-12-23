@@ -24,6 +24,7 @@ from .paths import OUTPUT_PATH
 from .quality_filters import (
     attach_filing_dates,
     drop_orphan_prefix_rows,
+    drop_rows_before_floor,
     filter_excessive_filing_lag,
     filter_tickers_with_no_fundamentals,
 )
@@ -47,6 +48,7 @@ def main():
                                memory.BR_BASELINE_BYTES)
 
     prices       = load_prices()
+    prices, ended_before_floor = drop_rows_before_floor(prices)
     fundamentals = load_fundamentals()
     # Order matters: rows of a recycled ticker code go first; splits are repaired under each
     # company's original name; only then are renamed legs spliced together.
@@ -65,6 +67,7 @@ def main():
     benchmark = compute_price_features(benchmark_prices)[BENCHMARK_COLS]
 
     prices, dropped_no_fundamentals = filter_tickers_with_no_fundamentals(prices, fundamentals)
+    dropped_no_fundamentals["ended_before_floor"] = ended_before_floor
     fundamentals = compute_fundamental_features(fundamentals)
     fundamentals = fill_missing_cagr(fundamentals)
     company_info = load_company_info()

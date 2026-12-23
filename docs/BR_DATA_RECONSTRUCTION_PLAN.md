@@ -278,7 +278,9 @@ Each phase ends green on its spec before the next starts.
 
 - [ ] **P5 — Fix DEFECT-4 → S6 green.** Floors should now pass on their own. Commit them.
 
-- [ ] **P6 — Floor the panel at 2010.** Add `min_date=None` to `loaders.load_prices()` and pass
+- [x] **P6 — Floor the panel at 2010.** Done 2026-12-23 as `quality_filters.drop_rows_before_floor()`, which also
+      records the tickers it removes (`ended_before_floor` in the manifest). From 2010 on, no price or volume
+      changed. Original plan: add `min_date=None` to `loaders.load_prices()` and pass
       `2010-01-01` from `build_ml_dataset.py:363` (the single BR call site; US always passes
       `dir=US_PRICES_DIR`, so it is unaffected). Deletes the 77-artifact problem outright —
       no quarantine list, no jump-driven repair.

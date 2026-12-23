@@ -191,8 +191,10 @@ para 4,9% ao ano. Detalhes no topo de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
 
 **Fica em aberto**
 
-- Preços e volumes antes de 2008 continuam ruins: cotação por lote de mil e duas bases de preço misturadas (CGAS3, BRKM5).
-  O piso em 2010 (P6 do plano BR) resolveria.
+- ~~Preços e volumes antes de 2008 ruins~~: resolvido no mesmo dia com o piso em 2010 (P6 do plano BR).
+- Seis saltos no universo líquido sem evento registrado, provavelmente splits ou reorganizações que faltam na tabela:
+  B3SA3 2011-05-09, CIEL3 2011-05-30, ENBR3 2012-04-11, UGPA3 2021-06-28, LAME4 2021-07-19 e NATU3 2025-07-02.
+- RAIZ4 passa de R$ 0,30 para R$ 10,83 em 2026-11-03, com o mesmo volume e sem grupamento conhecido. Está fora do top 50.
 - Número de ações ainda errado em torno de muitos splits (`test_instrument_basis.py`).
 
 ---
@@ -219,4 +221,4 @@ para 4,9% ao ano. Detalhes no topo de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
 
 - `yfinance` 1.x e, separado, `pandas` 3 com `numpy`: cada um isolado e comparado com a referência. O yfinance atual ainda funciona.
 - Recoleta US, já com a correção do iene. Decidir antes se o ROIC US desconta imposto.
-- P4b (dividendos CVM de deslistados) e P6 (piso em 2010) do plano BR: mudam o dataset, então não se misturam com refactor.
+- P4b (dividendos CVM de deslistados) do plano BR: muda o dataset, então não se mistura com refactor.

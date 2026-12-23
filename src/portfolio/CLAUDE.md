@@ -2,9 +2,9 @@
 
 Needs a built `ml_dataset.parquet`. Commands are in the root `CLAUDE.md`.
 
-**Status:** no alpha signal. The one reported before 2026-12-23 came from lookahead in the liquid universe
-(rank-IC 0.048, now 0.003), and equal-weight itself trails BOVA11 and CDI since 2011. Judge results from 2011 on: older
-prices have fake 100x jumps that inflate return and Sharpe. Read the two banners in `docs/PORTFOLIO_IMPROVEMENT_PLAN.md` before quoting any return or Sharpe: parameters
+**Status:** no demonstrated alpha. The signal reported before 2026-12-23 came from lookahead in the liquid universe. On the
+clean panel (2010 on) rank-IC is 0.033 with a Newey-West t of 1.4, the sort returns 6.7% a year against 6.3% for
+equal-weight, and both trail CDI. Read the two banners in `docs/PORTFOLIO_IMPROVEMENT_PLAN.md` before quoting any return or Sharpe: parameters
 were picked by reading the full sample. "Ship equal-weight, keep this as research" is an accepted outcome.
 
 | File | Purpose |

@@ -30,7 +30,7 @@ Merges prices + quarterly fundamentals + company metadata into a single machine-
 ```bash
 python -m src.build_dataset.build_ml_dataset
 ```
-Output: `data/processed/ml_dataset.parquet` (about 2.06M rows, 172 columns)
+Output: `data/processed/ml_dataset.parquet` (about 1.59M rows from 2010 on, 172 columns)
 
 ### Stage 3: Portfolio Construction (active research, BR only)
 

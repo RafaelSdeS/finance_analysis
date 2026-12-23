@@ -4,7 +4,7 @@ One row per (ticker, trade_date). The US build reuses the BR price, dividend, cr
 adds only what differs (`docs/US_DATASET_BUILD_PLAN.md`).
 
 ```
-prices ─ drop_orphan_prefix_rows ─ repair_unadjusted_splits ─ apply_ticker_continuity ─┐
+prices ─ 2010 floor ─ orphan prefixes ─ repair_unadjusted_splits ─ ticker_continuity ──┐
 fundamentals ─ features, CAGR backfill ─ attach_filing_dates ─ filing-lag filter ──────┤
 company_info, macro, dividends ────────────────────────────────────────────────────────┤
                                                                                        ▼
@@ -41,7 +41,10 @@ company_info, macro, dividends ────────────────�
   (`*_zscore_sector`, `div_yield_sector_percentile`, `momentum_vs_sector_*`). `LOOKAHEAD_TAINTED_COLS` lists them all.
 
 - `traded_amount` ranks the liquid universe, so any error in it that depends on later events is lookahead. It is
-  `close * volume` for Yahoo rows. Before 2008 it can be 1000x too high, since B3 quoted many stocks per lot of 1,000.
+  `close * volume` for Yahoo rows.
+- **The BR panel starts in 2010** (`quality_filters.BR_PRICE_FLOOR`). Earlier prices mix two bases, because B3 quoted many
+  stocks per lot of 1,000, and that fakes 100x daily moves. The cut comes before any feature, so `drawdown` is
+  measured from the peak since 2010, 1-year windows fill during 2010 and 5-year ones by 2015. Raw files keep the full history.
 
 ## Splits, renames, deaths
 

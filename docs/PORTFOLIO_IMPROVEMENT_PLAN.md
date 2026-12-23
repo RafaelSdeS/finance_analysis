@@ -21,7 +21,8 @@ how the objective is now stated and validated.
 >   restores 0.049; putting back only the old volume features does not.
 > - equal-weight from 2011 to 2026-08 falls from 10.0% to 4.9% a year (BOVA11 6.3%, CDI 9.9%).
 >
-> Results that include years before 2008 are also inflated by fake price jumps of 100x (CGAS3, BRKM5, ENGI3).
+> Results that include years before 2008 were also inflated by fake price jumps of 100x (CGAS3, BRKM5, ENGI3), so the
+> dataset now starts in 2010. On it: rank-IC 0.033 (Newey-West t 1.4), alpha sort 6.7% a year, equal-weight 6.3%.
 
 > ## 🛑 STOP — read Phase V before acting on ANY number in this document.
 > A deflated-Sharpe check on 2026-07-26 found that the Phase 1/3 conclusions

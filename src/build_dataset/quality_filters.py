@@ -55,6 +55,21 @@ def drop_orphan_prefix_rows(prices):
             prices = prices[~mask]
     return prices
 
+# BR prices before this can't be trusted or repaired: B3 quoted many stocks per lot of 1,000 and
+# Yahoo mixes both bases, which fakes 100x daily moves. CVM fundamentals only start in 2010-12.
+BR_PRICE_FLOOR = pd.Timestamp("2010-01-01")
+
+
+def drop_rows_before_floor(prices, floor=BR_PRICE_FLOOR):
+    """(prices from `floor` on, tickers left without any row). Must run before any feature: one
+    fake peak would stay in `drawdown` forever."""
+    kept = prices[prices["trade_date"] >= floor]
+    gone = sorted(set(prices["ticker"]) - set(kept["ticker"]))
+    print(f"Dropping {len(prices) - len(kept)} price rows before {floor.date()}; "
+          f"{len(gone)} tickers ended before it")
+    return kept, gone
+
+
 # Tickers that have no fundamentals for a known reason, such as not being a company.
 KNOWN_NO_FUNDAMENTALS = {
     "BOVA11": "benchmark ETF (IBOV proxy), not an operating company — fundamentals not applicable",

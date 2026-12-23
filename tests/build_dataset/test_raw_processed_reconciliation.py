@@ -35,7 +35,7 @@ TERMINAL_EVENTS_PATH = ROOT / "data/processed/terminal_events.parquet"
 
 KNOWN_DROP_REASONS = {
     "quarantined", "known_non_company", "delisted_stale",
-    "redundant_sibling", "gap_unexplained", "too_short_history",
+    "redundant_sibling", "gap_unexplained", "too_short_history", "ended_before_floor",
 }
 GAP_UNEXPLAINED_CEILING = 1  # currently 1 (REAG3); a new unexplained gap must be investigated, not silently absorbed
 
