@@ -1,6 +1,6 @@
 # US collector — fix plan (2026-07-29)
 
-Consolidates every open item from `US_COLLECTOR_BUG_AUDIT.md` (potholes 7-10) and
+Consolidates every open item from the 2026-07 bug audit (potholes 7-10; its doc is only in git history) and
 `US_EQUITIES_EXPANSION_PLAN.md` (Phase 0/3/6 open boxes, §8 decisions) into one ordered
 list. Ranked by value/effort, not by document order. Items marked **NOT DOING** are
 deliberate closures, not oversights.
@@ -57,7 +57,7 @@ old, wrong rows in place. The real gap is crash-resume, not incremental collecti
 distinguishes "has a file" from "doesn't" — it can't tell "collected before today's fix
 landed" from "fresh." Confirmed concretely: `INTC.parquet` predates commit `dfc5b90`
 (the item6 unit-scaling fix) and still carries the pre-fix bug, even though the fix
-itself is verified correct in code (see `US_COLLECTOR_BUG_AUDIT.md`'s 2026-07-30 section).
+itself is verified correct in code.
 The full-scale run is also still incomplete — 5,446/10,432 price tickers, 2,289/10,432
 fundamentals tickers, stopped without any error in the logs. A fresh, full
 `collect_fundamentals_us` (default `skip_existing=False`) run against the whole crosswalk
@@ -85,7 +85,7 @@ minus interest expense), not the same economic quantity as an industrial company
 `Revenues` — mapping it into `net_revenue` would silently corrupt every revenue-based ratio
 (P/S, revenue CAGR, margins) for this whole sector cluster, worse than the NaN it would
 replace. Documented next to `CONCEPT_MAP`'s `net_revenue` entry (`companyfacts.py`), same
-treatment as the existing `total_debt`/banks gap. `US_COLLECTOR_BUG_AUDIT.md` item 9 closed
+treatment as the existing `total_debt`/banks gap. Audit item 9 closed
 with this finding.
 
 ---

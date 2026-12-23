@@ -5,7 +5,7 @@ prices/fundamentals/macro data, then build a single ML-ready parquet with derive
 (technical, fundamental, macro), no lookahead bias. On top of that, `src/portfolio/` is an
 active, BR-only portfolio-construction research effort (LightGBM alpha forecaster + risk model
 + cost-aware optimizer, evaluated through a walk-forward backtest) — not a shipped strategy; see
-`CLAUDE.md` for its current, honest status.
+`src/portfolio/CLAUDE.md` for its current status.
 
 ## Pipeline
 
@@ -13,11 +13,14 @@ Three stages: collect → build dataset → (research) portfolio construction.
 
 ### Stage 1: Raw Data Collection
 
+Sources are free and need no key: yfinance (prices, dividends), CVM (fundamentals, registry) and BCB (macro).
+BolsAI is paid and only used for the prices of delisted companies.
+
 ```bash
-# Backfill (one-time historical via BolsAI, 2000–present); resumes from checkpoints, idempotent
+# Full history; resumes from checkpoints
 python -m src.data_collection.br.pipeline --mode full_scale
 
-# Quarterly incremental refresh (free yfinance, no key)
+# Incremental refresh
 python -m src.data_collection.br.pipeline --mode update
 ```
 
@@ -27,7 +30,7 @@ Merges prices + quarterly fundamentals + company metadata into a single machine-
 ```bash
 python -m src.build_dataset.build_ml_dataset
 ```
-Output: `data/processed/ml_dataset.parquet`
+Output: `data/processed/ml_dataset.parquet` (about 2.06M rows, 172 columns)
 
 ### Stage 3: Portfolio Construction (active research, BR only)
 
@@ -35,21 +38,30 @@ Output: `data/processed/ml_dataset.parquet`
 python -m src.portfolio.run_baseline          # equal-weight + BOVA11 + 100%-CDI baselines
 python -m src.portfolio.run_full_backtest      # full alpha -> risk model -> optimizer pipeline
 ```
-See `CLAUDE.md`'s Stage 3 section for the current research status before citing any number from a run.
+See `src/portfolio/CLAUDE.md` for the research status before citing any number from a run.
 
 ## Setup
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # then add BOLSAI_API_KEY=sk_...  (backfill only; .env is gitignored)
+cp .env.example .env          # optional: BOLSAI_API_KEY (paid, delisted prices), SEC_USER_AGENT (US)
+```
+
+## Tests
+
+```bash
+python -m pytest              # tests that need data skip when it is missing
+ruff check .
 ```
 
 ## Current Data
 
-**BR, raw (git-tracked):** ~293 tickers + benchmark BOVA11, one parquet per ticker in `data/raw/br/`.
-**Macro:** SELIC, CDI, IPCA daily rates from BCB SGS.
-**Data currency:** Prices/macro current to 2026-06-30; fundamentals to 2026-03-31. Refreshed via yfinance quarterly incremental updates.
-**US, raw (gitignored, rebuildable):** `data/raw/us/` — prices (yfinance), fundamentals (SEC EDGAR), macro (FRED). Validated at a top-500-by-market-cap scope; full ~10,432-ticker scale-up in progress, see `CLAUDE.md`.
+Nothing under `data/` is versioned; a fresh clone starts with Stage 1.
+
+- **BR:** 1,299 price files (delisted companies included), 581 fundamentals files and macro series. Prices end on
+  2026-08-24, fundamentals on 2026-06-30. Tag `data-br-2026-08-26` keeps this copy.
+- **US:** code validated on 500 tickers; the raw data needs a new collection (yfinance, SEC EDGAR, FRED).
 
 ## Visualization
 

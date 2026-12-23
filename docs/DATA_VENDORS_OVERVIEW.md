@@ -29,7 +29,7 @@ FRED (macro) — no paid vendor in the US path.
 free vendor; `pipeline.py`'s `needs_bolsai` check only warns (doesn't hard-fail) when
 no key is set. Every BolsAI collector (`br/collectors.py`) stays importable — reachable
 by flipping a single `DATA_SOURCE` entry, key required only for that data type. Exit
-rationale: `docs/BOLSAI_EXIT_PLAN.md`.
+rationale: `docs/archive/BOLSAI_EXIT_PLAN.md`.
 
 **Why it was ever the default:** the only vendor with deep historical coverage for
 companies no longer listed — free sources' crosswalks are survivor-style and yfinance
@@ -69,7 +69,7 @@ not worth paying for anything a free source already covers as well or better.
 **Known errors/gaps:**
 - Fundamentals flows were a near-coin-flip mix of TTM vs. point-in-time per ticker as
   BolsAI itself stored them — corrupted cross-sectional comparisons until CVM
-  standardized everything to TTM. (`docs/BOLSAI_EXIT_PLAN.md` Task 0/1)
+  standardized everything to TTM. (`docs/archive/BOLSAI_EXIT_PLAN.md` Task 0/1)
 - `/fundamentals/history` doesn't preserve filing versions — returns the latest
   restatement, not what was actually filed at v1. No fix possible without sourcing CVM's
   raw ZIPs directly; not yet quantified. (CLAUDE.md, "Lookahead / point-in-time
@@ -79,7 +79,7 @@ not worth paying for anything a free source already covers as well or better.
   constant. Not fixable by reprocessing; `compute_price_features()` masks non-positive
   `adj_close` before `log()` and flags `adj_close_precision_degraded`. Example ticker:
   LUXM4, 289 non-positive `adj_*` rows — documented "flag only, no repair" decision.
-  (`docs/DATA_VERIFICATION_2026-08-22.md`)
+  (`docs/archive/DATA_VERIFICATION_2026-08-22.md`)
 - Implied cumulative dividend adjustment in `adj_close` is ~5pp richer (median) than the
   raw dividends table alone explains — likely bonus shares / subscription rights not
   captured in the dividends feed. Do **not** recompute `adj_close` from the dividends
@@ -94,9 +94,8 @@ not worth paying for anything a free source already covers as well or better.
 - WDCN3 quarantined: unfixable split corruption, no amount of repair logic resolves it.
 - Confirmed vendor-side gap-padding artifacts on 9 tickers (BALM4, BSLI3, CALI3, MNPR3,
   NORD3, NUTR3, RSUL4, UGPA3, VULC3) — flat-run same-day-close-ratio-near-power-of-ten
-  artifacts, "no fix available from this vendor for this window," tracked in
-  `src/data_collection/one_off/backfill_known_gaps.py`'s `FLAT_RUN_PADDING`.
-  (`docs/DATA_VERIFICATION_2026-08-22.md`)
+  artifacts, "no fix available from this vendor for this window."
+  (`docs/archive/DATA_VERIFICATION_2026-08-22.md`)
 
 ---
 
@@ -141,17 +140,17 @@ In practice the most reliable source for exactly that slice of data in both mark
   `--steps` to run all six US stages). Use `--tickers` to scope to a subset, `--dry-run`
   to preview.
 - Shared low-level functions if you need them directly:
-  `src/data_collection/yf/prices.py` (`collect_prices_yf`, `backfill_price_gap`),
+  `src/data_collection/yf/prices.py` (`collect_prices_yf`),
   `yf/dividends.py` (`collect_dividends_yf`, `collect_splits_yf`).
-- Delisted BR names specifically: `python -m src.data_collection.br.collect_delisted`
-  (separate from the two commands above — routine runs don't reach delisted tickers).
+- Delisted BR names: the `delisted` step of `--mode full_scale` (BolsAI, needs a key), or
+  `python -m src.data_collection.br.collect_delisted` on its own.
 
 **Known errors/gaps:**
 - **Must not be used for BR fundamentals** (`DATA_SOURCE["fundamentals"]` defaults to
   `"cvm"`, never `"yfinance"`, for BR). Two independent, unrelated reasons on record:
   1. Point-in-time balance-sheet items (equity, total_assets) observed dropping ~5x in
      a single quarter with no real event behind it — "BUG-1" in
-     `docs/BOLSAI_EXIT_PLAN.md`, regression-tested in
+     `docs/archive/BOLSAI_EXIT_PLAN.md`, regression-tested in
      `tests/data_collection/test_cvm_statements.py`.
   2. **ADR currency mislabeling** (found 2026-08-22): for BR tickers that are also
      US-listed ADRs, `quarterly_balance_sheet`/`quarterly_financials` silently serve the
@@ -169,7 +168,7 @@ In practice the most reliable source for exactly that slice of data in both mark
      if that switch is ever flipped, including any future BR/ADR addition. Prices and
      `info['currency']` are unaffected — verified correctly BRL. US fundamentals are
      unaffected (separate `sec/` pipeline). Full writeup:
-     `docs/DATA_VERIFICATION_2026-08-22.md`.
+     `docs/archive/DATA_VERIFICATION_2026-08-22.md`.
 - Only ever describes *currently listed* companies — a retired ticker symbol returns
   nothing. Can't answer "what did a delisted company look like" on its own; that's
   BolsAI's (BR) or Alpha Vantage's (US, impractically rate-capped — see below) job.
@@ -216,14 +215,10 @@ its real registry identity (tax ID / CNPJ, sector, active/cancelled status).
 - No key needed.
 - Runs automatically as the default `fundamentals`/`company_info` source inside
   `python -m src.data_collection.br.pipeline --mode {full_scale,update,prototype}` (it's
-  what `DATA_SOURCE["fundamentals"]="cvm"` routes to), scoped to `_active_tickers()`
-  (status == ATIVO) by construction.
-- For delisted-ticker fundamentals or a whole-panel rebuild, use the dedicated CLI
-  instead: `python -m src.data_collection.br.cvm_statements --step {crosswalk,
-  filing_dates,statements,shares,fundamentals,company_info,delistings,all}`
-  (`--tickers` restricts `build_fundamentals`). A full crosswalk rebuild needs
-  `cvm.ratios.build_fundamentals(tickers=None, rebuild=True)` called directly — the
-  pipeline's own fundamentals path can't reach delisted-only tickers.
+  what `DATA_SOURCE["fundamentals"]="cvm"` routes to). `full_scale` rebuilds the whole
+  crosswalk, delisted companies included; the other modes cover ATIVO tickers only.
+- One stage only: `python -m src.data_collection.br.pipeline --mode full_scale --steps fundamentals`
+  (also `filing_dates`, `company_info`).
 - Individual re-collectible steps (`collect_statements()`, `collect_shares()`,
   `build_crosswalk()`) cache-and-skip every year except the current one, so re-running
   them is cheap — `--mode update` already re-runs the CVM fundamentals stage

@@ -662,7 +662,7 @@ Measured on the mixed case: `roe_qoq` lag-1 autocorrelation **−0.356** vs **+0
       explanatory comment above them), `src/build_dataset/scale_features.py::RATIO_COLUMNS`,
       `src/build_dataset/build_top50_universe.py::fundamental_cols`,
       `src/portfolio/features.py::GROWTH`, `tests/build_dataset/test_features.py` (3 assertions),
-      `CLAUDE.md`'s periodicity-convention caveat, `docs/PORTFOLIO_ARCHITECTURE_PROPOSAL.md`'s
+      `CLAUDE.md`'s periodicity-convention caveat, `docs/archive/PORTFOLIO_ARCHITECTURE_PROPOSAL.md`'s
       feature list. A rename doesn't change values — LightGBM sees an identical matrix, only the
       column label moved — so Stage 3 behavior is unaffected despite the keep-list edit.
       `tests/run_all.py --group fast`: 55/55. Not yet reflected in `ml_dataset.parquet` /

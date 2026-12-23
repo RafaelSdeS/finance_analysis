@@ -316,7 +316,7 @@ contains legitimate `data/raw/us/...` mentions that must NOT be touched):
 | `docs/US_COLLECTOR_BUG_AUDIT.md` | 3 |
 | `docs/US_EQUITIES_EXPANSION_PLAN.md` | 3 |
 | `docs/FEATURE_IDEAS.md`, `docs/DATA_INTEGRITY_AUDIT_2026-07-24.md`, `docs/US_QUARTERLY_BACKFILL_PLAN.md` | 2 each |
-| `README.md`, `docs/US_DATASET_AUDIT_2026-08-01.md`, `docs/PORTFOLIO_ARCHITECTURE_PROPOSAL.md` | 1 each |
+| `README.md`, `docs/archive/US_DATASET_AUDIT_2026-08-01.md`, `docs/archive/PORTFOLIO_ARCHITECTURE_PROPOSAL.md` | 1 each |
 | `tests/run_all.py` (comments only, not functional) | 2 |
 
 **Do not bulk-replace `data/raw/` → `data/raw/br/` blindly** — that would corrupt
@@ -492,7 +492,7 @@ grep-based test (fits the existing "fast" group — pure code, no data files):
 
 ```python
 # tests/build_dataset/test_no_hardcoded_data_paths.py
-"""Guards the path-consolidation invariant (docs/DATA_COLLECTION_REORGANIZATION_PLAN.md
+"""Guards the path-consolidation invariant (docs/archive/DATA_COLLECTION_REORGANIZATION_PLAN.md
 §15): raw/processed data locations must be imported from config.py/paths.py, never
 retyped -- that drift is what made the 2026-08 data/raw/br/ move touch 10 files
 instead of 2."""

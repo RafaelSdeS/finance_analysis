@@ -3,7 +3,9 @@
 Spec-driven rebuild of `data/raw/br/` after the 2026-08-23 recollection (`3f58753`)
 regressed the universe from 1,328 to 383 price files.
 
-Status: **P0–P1b done. P2 (live collection, free) next — needs your go-ahead.**
+Status: **P0–P3 done. P4 on is open.** P2 ran 2026-08-26 (1,299 price files). Since 2026-12-23
+`br/cvm_statements.py` and `tests/run_all.py` no longer exist: use `br/pipeline.py --steps ...` and `pytest`.
+The `delisted` step and `terminal_events` now run inside `--mode full_scale` and the BR build.
 Decisions locked 2026-08-25 (see §5).
 
 ---
@@ -225,12 +227,13 @@ Each phase ends green on its spec before the next starts.
       Full FAST suite run: 60/61 pass; the one failure (`test_sec_unit_currency.py`, US/SEC
       JPY-vs-USD handling) is unrelated to this plan and pre-existing.
 
-- [ ] **P2 — Re-run collection → S2, S3 green.**
+- [x] **P2 — Re-run collection.** Done 2026-08-26, but S2 and S3 still fail on the current data.
       `python -m src.data_collection.br.pipeline --mode full_scale`
       Recovers the 80 never-attempted tickers incl. all units. Free. Tier-3 dead codes will still
       404 — those go in `NO_YF_COVERAGE` with a reason, they are not failures.
 
-- [ ] **P3 — Fix DEFECT-2 → S5 green.** Make `--mode full_scale` rebuild the full crosswalk
+- [x] **P3 — Fix DEFECT-2.** In the code (`collect_fundamentals_cvm`); S5 turns green after the next
+      `full_scale` fundamentals run. Make `--mode full_scale` rebuild the full crosswalk
       (`build_fundamentals(tickers=None, rebuild=True)`) rather than scoping to `active`.
       `full_scale` already means "everything". Free, ~1 line.
 

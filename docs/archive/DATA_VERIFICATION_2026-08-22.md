@@ -32,7 +32,7 @@ failure is — both leak entries are the same single AFLT3 incident.
 
 ## Already-known, already-accepted (no new action)
 
-Verified these against `docs/DATA_LAYER_FOLLOWUP_FINDINGS.md` /
+Verified these against `docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md` /
 `DATA_LAYER_CORRECTNESS_PLAN.md` — all three are deliberate, documented, owner-
 accepted residuals, not new bugs, and a rebuild will **not** change them:
 

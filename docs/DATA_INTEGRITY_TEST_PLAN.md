@@ -136,7 +136,7 @@ Evidence:
   numerical components aren't feature-scale-sensitive: `LedoitWolf` (`risk.py:12`) estimates
   covariance over **returns**, already on a common scale, and `cvxpy` (`optimizer.py:13`)
   optimizes over alpha predictions and Σ, not raw features.
-- **This was already decided.** `docs/PORTFOLIO_IMPLEMENTATION_PLAN.md:22`, pothole P4:
+- **This was already decided.** `docs/archive/PORTFOLIO_IMPLEMENTATION_PLAN.md:22`, pothole P4:
   "*LightGBM is scale-invariant. Stage A needs no scaler. `scale_features.py` /
   `iter_fit_windows` / `feature_scaler.joblib` are irrelevant to a GBM.* → **Drop the scaler
   from V1 entirely.**"

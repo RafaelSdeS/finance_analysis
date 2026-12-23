@@ -131,7 +131,7 @@ and Pass 2's slim 11-column projection is ~2.6 GB at full scale.
 - **Honesty caveat to record in the manifest:** a lifetime-median statistic is still a
   full-sample quantity — you could not have known in 1995 what a ticker's lifetime median
   dollar volume would be. This is a *universe-construction* gate of exactly the same class
-  as BR's collection universe (`docs/TOP50_UNIVERSE_VALIDATION.md`), and point-in-time
+  as BR's collection universe, and point-in-time
   universe construction stays a separate downstream step, mirroring
   `build_top50_universe.py`. Do not present it as point-in-time clean.
 
