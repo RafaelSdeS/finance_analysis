@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
+import pytest
 
 from src.data_collection.yf import prices as yfc
 
@@ -140,11 +141,9 @@ def test_threaded_no_lost_checkpoint_updates():
 
 
 def test_threaded_guard_still_fires_when_every_ticker_fails():
-    # The consecutive-failure guard is now PER-WORKER (thread-local), not
-    # global -- must confirm threading doesn't silently DISABLE it. If every
-    # single ticker fails, every worker's own local streak climbs regardless
-    # of interleaving with other workers, so this must still abort.
-    tickers = [f"T{i}" for i in range(yfc.MAX_CONSECUTIVE_FAILURES * 3)]
+    # The guard counts per worker. With 4 full streaks' worth of tickers, one of the 4 workers
+    # must reach the threshold however they interleave.
+    tickers = [f"T{i}" for i in range(yfc.MAX_CONSECUTIVE_FAILURES * 4)]
     fetch_results = {t: None for t in tickers}
     with tempfile.TemporaryDirectory() as tmp:
         try:
@@ -155,11 +154,18 @@ def test_threaded_guard_still_fires_when_every_ticker_fails():
     print("OK: the consecutive-failure guard still fires under threading (per-worker, not disabled)")
 
 
+def test_tickers_that_stopped_trading_do_not_count_as_failures(tmp_path):
+    """Most BR tickers on disk are dead. A long run of them must not abort the collection,
+    but the guard must still fire on live tickers around them."""
+    n = yfc.MAX_CONSECUTIVE_FAILURES
+    dead, live = [f"D{i}" for i in range(n + 10)], [f"L{i}" for i in range(n)]
+    for t, last in [(t, "2015-01-02") for t in dead] + [(t, pd.Timestamp.now().normalize()) for t in live]:
+        pd.DataFrame({"trade_date": [pd.Timestamp(last)]}).to_parquet(tmp_path / f"{t}.parquet")
+    nothing = dict.fromkeys(dead + live)
+    _run(dead, nothing, tmp_path)
+    with pytest.raises(RuntimeError, match="consecutive"):
+        _run(live[:5] + dead + live[5:], nothing, tmp_path)
+
+
 if __name__ == "__main__":
-    test_long_failure_streak_aborts_loudly()
-    test_occasional_failures_interspersed_with_successes_do_not_abort()
-    test_success_resets_the_streak_just_under_threshold()
-    test_resume_mode_tolerates_a_streak_past_the_normal_threshold()
-    test_resume_mode_still_aborts_past_its_own_much_higher_threshold()
-    test_threaded_no_lost_checkpoint_updates()
-    test_threaded_guard_still_fires_when_every_ticker_fails()
+    raise SystemExit(pytest.main([__file__]))

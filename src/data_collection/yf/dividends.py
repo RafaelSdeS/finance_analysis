@@ -85,7 +85,7 @@ def collect_dividends_yf(tickers: list[str], mode: str, dividend_dir=None,
     return changed
 
 
-def collect_splits_yf(tickers: list[str], mode: str) -> None:
+def collect_splits_yf(tickers: list[str], mode: str, workers: int = 4) -> None:
     """Splits from yfinance in the corporate-events schema that repair.py reads. Refetches the
     full history each run (one light request per ticker); `_merge_save` removes duplicates.
     `mode` is unused, kept so every collector has the same signature.
@@ -93,19 +93,18 @@ def collect_splits_yf(tickers: list[str], mode: str) -> None:
     `factor` is new shares per old share (2.0 for a 2:1 split). repair.py tries both directions,
     so older rows with the inverse convention still match.
     """
-    rows = []
-    for ticker in tickers:
+    def _one(ticker: str) -> pd.DataFrame | None:
         try:
             splits = _retry(lambda: yf.Ticker(_yf_symbol(ticker)).splits, f"splits/{ticker}")
         except Exception as e:
             log.warning("splits %s: skipping after error: %s", ticker, e)
-            continue
+            return None
         finally:
             sleep(config.YF_RATE_LIMIT_SLEEP)
         if splits is None or splits.empty:
-            continue
+            return None
         ratio = splits.to_numpy(dtype=float)
-        rows.append(pd.DataFrame({
+        return pd.DataFrame({
             "ticker": ticker,
             "date": splits.index.tz_localize(None),
             "type": np.where(ratio >= 1, "SPLIT", "INPLIT"),
@@ -113,7 +112,10 @@ def collect_splits_yf(tickers: list[str], mode: str) -> None:
             "ratio_to": ratio,
             "description": [f"1:{r:g}" for r in ratio],
             "factor": ratio,
-        }))
+        })
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        rows = [df for df in ex.map(_one, tickers) if df is not None]
     if not rows:
         log.info("splits: no new corporate events")
         return

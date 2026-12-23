@@ -126,6 +126,17 @@ MAX_CONSECUTIVE_FAILURES_RESUME = 300
 EMPTY_RUNS_SKIP_THRESHOLD = 3
 EMPTY_RUNS_REPROBE_INTERVAL = 10
 
+# An empty response for a ticker that last traded this long ago says nothing about Yahoo's
+# health. Most of the BR universe is such tickers, enough in a row to trip the guard above.
+STOPPED_TRADING_DAYS = 120
+
+
+def _stopped_trading(path) -> bool:
+    if not path.exists():
+        return False
+    last = pd.read_parquet(path, columns=["trade_date"])["trade_date"].max()
+    return pd.Timestamp.now() - last > pd.Timedelta(days=STOPPED_TRADING_DAYS)
+
 
 def collect_prices_yf(tickers: list[str], mode: str, price_dir=None, suffix: str | None = None,
                        floor: str | None = None, skip_existing: bool = False, workers: int = 1,
@@ -196,6 +207,8 @@ def collect_prices_yf(tickers: list[str], mode: str, price_dir=None, suffix: str
                 with cp_lock:
                     cp[ticker] = {**cp.get(ticker, {}), "empty_runs": empty_runs + 1}
                     checkpoint.save("yf_prices", mode, cp)
+                if _stopped_trading(path):
+                    return  # expected: neither a failure nor proof that Yahoo answers
             else:
                 if collect_dividends:
                     div_parts = changes.get("dividends", [])
