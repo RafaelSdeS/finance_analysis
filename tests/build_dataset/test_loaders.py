@@ -21,8 +21,7 @@ def test_load_dividends_drops_implausible_value_per_share(tmp_path, monkeypatch)
     """A real BRL per-share dividend is at most low tens even in extreme
     cases. Regression test for the PDGR3 raw-data bug (vendor unit/labeling
     error, value_per_share in the hundreds of millions -- inflated
-    div_yield_12m to 154,600%, docs/TOP50_UNIVERSE_ML_READINESS_AUDIT.md
-    §1.4): rows above the sanity ceiling must be dropped, real rows kept.
+    div_yield_12m to 154,600%): rows above the sanity ceiling must be dropped, real rows kept.
     """
     monkeypatch.setattr(loaders, "DIVIDENDS_DIR", tmp_path)
 

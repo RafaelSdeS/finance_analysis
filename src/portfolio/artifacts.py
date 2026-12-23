@@ -1,14 +1,6 @@
 """
-artifacts.py -- persist backtest runs to disk (plan Phase V.0a/b). Getting
-three deflated-Sharpe variants on 2026-07-26 cost three full walk-forward
-LightGBM retrains, because nothing survived past the in-memory run (the
-dashboard only writes Plotly HTML, not the underlying curves). Save once,
-re-analyze many times.
-
-Also the append-only trial log (V.0b): every run appends one row (config +
-key metrics) to trials.csv, so `n_trials` for deflated_sharpe_ratio is a
-COUNTED fact -- len(pd.read_csv(TRIAL_LOG_PATH)) -- instead of a hand
-estimate re-derived from reading this document's tables.
+artifacts.py -- saves backtest runs, so they can be re-analyzed without retraining, and logs every
+run to trials.csv: the number of configurations tried is what the deflated Sharpe corrects for.
 """
 
 import hashlib
@@ -24,22 +16,14 @@ TRIAL_LOG_PATH = BACKTEST_DIR / "trials.csv"
 
 
 def _config_hash(config: dict) -> str:
-    """Short, stable hash of the config dict -- names the run directory so
-    identical configs are trivially recognizable, without forcing the
-    caller to invent a run name."""
+    """Short, stable hash of the config; names the run directory."""
     blob = json.dumps(config, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:10]
 
 
 def save_run(config: dict, **series_and_frames) -> Path:
-    """Persist one backtest run: `config` is every param that defines it
-    (top_n, horizon_td, top_frac, hold_frac, use_exposure, window, ...);
-    `**series_and_frames` is any number of named Series/DataFrames (equity
-    curves, rebalance logs, the cdi series...). Returns the run directory.
-    Pickled as one bundle (not parquet) because rebalance logs carry a
-    dict-valued `weights` column parquet can't round-trip cleanly -- these
-    are internal research artifacts, not a public data contract.
-    """
+    """Save one run: the parameters that define it, plus any named Series/DataFrames. Returns its
+    directory. Pickled, not parquet, because rebalance logs have a dict-valued column."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     run_id = f"{stamp}_{_config_hash(config)}"
     path = BACKTEST_DIR / run_id
@@ -60,9 +44,7 @@ def load_run(path) -> dict:
 
 
 def latest_run(name_contains: str = "") -> Path:
-    """Most recent run directory, optionally filtered by a substring match
-    on the directory name (e.g. a config hash) -- lets a re-analysis script
-    default to "whatever I just ran" instead of requiring an explicit path."""
+    """Most recent run directory, optionally only those whose name contains a substring."""
     runs = sorted(p for p in BACKTEST_DIR.glob("*") if p.is_dir() and name_contains in p.name)
     if not runs:
         raise FileNotFoundError(
@@ -71,10 +53,7 @@ def latest_run(name_contains: str = "") -> Path:
 
 
 def append_trial_log(config: dict, metrics: dict) -> None:
-    """One row per run -- config + key metrics -- appended to trials.csv
-    (plan V.0b). Read `len(pd.read_csv(TRIAL_LOG_PATH))` for the honest
-    n_trials count next time a deflated Sharpe needs correcting, instead of
-    re-counting sweep rows in PORTFOLIO_IMPROVEMENT_PLAN.md by hand."""
+    """Append the config and key metrics to trials.csv; its row count is the honest n_trials."""
     row = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"), **config, **metrics}
     BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([row]).to_csv(TRIAL_LOG_PATH, mode="a", header=not TRIAL_LOG_PATH.exists(), index=False)

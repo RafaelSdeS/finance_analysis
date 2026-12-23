@@ -1,42 +1,50 @@
 """
-pipeline.py — orchestration + CLI for the staged data collection pipeline.
+pipeline.py — orchestration + CLI for BR data collection.
 
-Same code runs prototype and full-scale; only the ticker list and checkpoint
-dir change (prototype↔production parity). Stages run in dependency order;
-each collector is resumable via its checkpoint.
+STAGES below is the one definition of what a BR collection runs and in which order;
+refresh.py reuses it. Same code runs prototype and full-scale; only the ticker list and
+checkpoint dir change. Each collector is resumable via its checkpoint.
 
 Usage (from project root):
     python -m src.data_collection.br.pipeline --mode prototype
     python -m src.data_collection.br.pipeline --mode full_scale
     python -m src.data_collection.br.pipeline --mode full_scale --dry-run
+    python -m src.data_collection.br.pipeline --mode update --steps filing_dates company_info
     python -m src.data_collection.br.pipeline --mode prototype --tickers PETR4 VALE3
 """
 
 import argparse
 import logging
 import sys
-from datetime import datetime
 
 import pandas as pd
 
-from . import collectors, macro
+from . import collect_delisted, collectors, macro
 from .. import config
 from ..cvm import company_info as cvm_company_info
+from ..cvm import filing_dates as cvm_filing_dates
 from ..cvm import ratios as cvm_ratios
 from ..cvm import sectors as cvm_sectors
 from ..yf import dividends as yf_dividends
 from ..yf import fundamentals as yf_fundamentals
 from ..yf import prices as yf_prices
 
+log = logging.getLogger("pipeline")
+
+# Market-wide tables every later stage reads. filing_dates comes first: the FCA crosswalk
+# behind company_info takes cvm_code from it, and Stage 2 falls back to the statutory
+# deadline (lookahead for a late filer) for any quarter it is missing.
+REFERENCE_STAGES = ("filing_dates", "macro", "company_info", "sectors", "corporate_events")
+# delisted sits after prices (its candidates are what prices left uncollected) and before
+# fundamentals (which only cover tickers with a price file).
+STAGES = (*REFERENCE_STAGES, "prices", "delisted", "fundamentals", "dividends")
+
 
 def _collect(name: str, tickers: list[str], mode: str):
-    """Per-data-type source switch, from config.DATA_SOURCE -- governs every mode
-    alike (full_scale/prototype/update) now that the free sources (yfinance prices/
-    dividends, CVM fundamentals) match or exceed BolsAI's own depth (see
-    BOLSAI_EXIT_PLAN.md). Flip a DATA_SOURCE entry to "bolsai" to opt back into the
-    paid path for that data type, in any mode.
+    """Per-data-type source switch, from config.DATA_SOURCE, for every mode. Flip an entry
+    to "bolsai" to opt into the paid path for that data type.
 
-    Special handling: YFINANCE_ONLY_TICKERS (e.g. BOVA11) always use yfinance.
+    YFINANCE_ONLY_TICKERS (e.g. BOVA11) always use yfinance.
     """
     # Split tickers: yfinance-only vs global data source
     yf_only = [t for t in tickers if t in config.YFINANCE_ONLY_TICKERS]
@@ -63,163 +71,103 @@ def _collect(name: str, tickers: list[str], mode: str):
         fn(yf_only, mode)
 
 
-def _active_tickers() -> list[str]:
-    """Return only tickers with status='ATIVO' (exclude delisted/suspended)."""
-    path = config.COMPANY_INFO_PATH
-    if not path.exists():
-        return []
-    df = pd.read_parquet(path)
-    return sorted(df[df["status"] == "ATIVO"]["ticker"].dropna().unique().tolist())
+def _active_tickers(requested: list[str] | None = None) -> list[str]:
+    """status == 'ATIVO' tickers, optionally limited to `requested`."""
+    if not config.COMPANY_INFO_PATH.exists():
+        raise RuntimeError(f"{config.COMPANY_INFO_PATH} missing -- run --steps filing_dates company_info")
+    df = pd.read_parquet(config.COMPANY_INFO_PATH)
+    active = set(df.loc[df["status"] == "ATIVO", "ticker"].dropna())
+    return sorted(active if requested is None else active & set(requested))
 
 
-def _recover_stale_company_info_tickers(requested: list[str], prices_tickers: set[str]) -> set[str]:
-    """Price collection is yfinance-only (free, no BolsAI dependency --
-    collect_prices_yf needs only a valid ticker symbol, nothing from company_info).
-    Gating it on company_info's ATIVO status is unnecessarily restrictive: CVM's
-    SIT is company-level (CNPJ), not ticker-level, so a retired ticker code whose
-    company keeps trading under a new one -- or a genuine vendor coverage gap
-    (confirmed 2026-08-16: AMER3/Americanas, LIGT3, and 13 others simply absent
-    from BolsAI's own /companies/ registry) -- still reads non-ATIVO forever.
+def price_universe(requested: list[str] | None = None) -> list[str]:
+    """Tickers whose free yfinance series gets refreshed: ATIVO ones, everything already
+    on disk, and the benchmarks.
 
-    A ticker already on disk (collected once, however long ago) is a real,
-    previously-confirmed equity -- keep refreshing its free yfinance price series
-    even after company_info loses track of it. Applies to every mode, not just
-    update (DEFECT-1a, docs/BR_DATA_RECONSTRUCTION_PLAN.md): full_scale was
-    silently re-dropping the same tickers every run pre-2026-08-25. Tickers with
-    NO existing file are deliberately NOT recovered here (that's
-    collect_delisted.py's job, which already bypasses this same ATIVO gate for
-    exactly that case, per its own docstring).
+    On-disk tickers stay in even when company_info reads non-ATIVO: CVM's status is per
+    company, not per ticker, so a stock that still trades can read cancelled forever
+    (AMER3, LIGT3). A ticker with no file and no ATIVO status is collect_delisted's job.
+
+    Raises when nothing is known yet -- refreshing only the benchmark must not pass for
+    a successful collection.
     """
-    on_disk = {p.stem for p in config.PRICES_DIR.glob("*.parquet")}
-    return (set(requested) & on_disk) - prices_tickers
+    known = set(_active_tickers()) | {p.stem for p in config.PRICES_DIR.glob("*.parquet")}
+    if requested is not None:
+        known &= set(requested) | set(config.BENCHMARK_TICKERS)
+    if not known - set(config.BENCHMARK_TICKERS):
+        raise RuntimeError("no BR tickers to collect: none requested is ATIVO in "
+                           f"{config.COMPANY_INFO_PATH} or has a price file on disk")
+    return sorted(known | set(config.BENCHMARK_TICKERS))
 
 
-def setup_logging():
-    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    logfile = config.LOG_DIR / f"collection-{datetime.now():%Y%m%d-%H%M%S}.log"
-    logging.basicConfig(
-        level=getattr(logging, config.LOG_LEVEL, logging.INFO),
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(logfile)],
-    )
-    return logging.getLogger("pipeline")
+def _collect_delisted(mode: str, requested: list[str] | None) -> None:
+    """Paid BolsAI backfill of dead tickers: only on a whole-universe full_scale run."""
+    if mode != "full_scale" or requested is not None:
+        log.info("delisted: skipped (full_scale without --tickers only)")
+    elif not config.BOLSAI_API_KEY:
+        log.warning("delisted: SKIPPED, no BOLSAI_API_KEY in .env -- dead tickers not already "
+                    "on disk stay missing (survivorship bias)")
+    else:
+        collect_delisted.collect()
 
 
-def run(mode: str, tickers: list[str], dry_run: bool = False):
-    log = logging.getLogger("pipeline")
+def run(mode: str, tickers: list[str] | None = None, dry_run: bool = False,
+        steps: tuple[str, ...] = STAGES) -> bool:
+    """Run `steps` in STAGES order. `tickers=None` means the whole known universe.
 
-    # DATA_SOURCE now governs every mode (see _collect) -- only warn, don't hard-fail,
-    # since a missing key only breaks the specific data type(s) actually routed to
-    # "bolsai"; every default entry is free/keyless (BOLSAI_EXIT_PLAN.md Task 5).
-    needs_bolsai = any(
-        config.DATA_SOURCE.get(k) == "bolsai" for k in ("prices", "fundamentals", "dividends")
-    )
-    if needs_bolsai and not config.BOLSAI_API_KEY:
-        log.warning("BOLSAI_API_KEY not set (add it to .env) — data type(s) explicitly "
-                     "routed to bolsai in DATA_SOURCE will fail")
-
-    # Always append benchmark tickers (prices only, for performance comparison)
-    all_tickers = sorted(set(tickers) | set(config.BENCHMARK_TICKERS))
-
+    Ticker lists are resolved inside each stage, not up front: company_info may only
+    exist, or only list a new ticker, once its own stage has run.
+    """
+    stages = {
+        "filing_dates": lambda: cvm_filing_dates.collect_filing_dates(),
+        "macro": lambda: macro.collect_macro(mode),
+        "company_info": lambda: cvm_company_info.synthesize_company_info(),
+        "sectors": lambda: cvm_sectors.build_sectors(),
+        "corporate_events": lambda: yf_dividends.collect_splits_yf(price_universe(tickers), mode),
+        "prices": lambda: _collect("prices", price_universe(tickers), mode),
+        "delisted": lambda: _collect_delisted(mode, tickers),
+        "fundamentals": lambda: _collect("fundamentals", _active_tickers(tickers), mode),
+        "dividends": lambda: _collect("dividends", _active_tickers(tickers), mode),
+    }
+    names = [s for s in STAGES if s in steps]
+    log.info("BR COLLECTION | mode=%s | tickers=%s | stages: %s | sources: %s", mode,
+             "all known" if tickers is None else len(tickers), ", ".join(names), config.DATA_SOURCE)
+    if "bolsai" in config.DATA_SOURCE.values() and not config.BOLSAI_API_KEY:
+        log.warning("BOLSAI_API_KEY not set (add it to .env) -- data types routed to bolsai will fail")
     if dry_run:
-        log.info("DRY RUN | mode=%s | %d tickers (+%d benchmarks)", mode, len(tickers), len(config.BENCHMARK_TICKERS))
-        log.info("tickers: %s", all_tickers[:20] + (["..."] if len(all_tickers) > 20 else []))
-        stage_names = ["macro", "company_info", "sectors", "corporate_events", "prices", "fundamentals", "dividends"]
-        log.info("would run: %s (source: %s)", ", ".join(stage_names), config.DATA_SOURCE)
+        try:
+            universe = price_universe(tickers)
+            log.info("DRY RUN | %d tickers known now: %s ...", len(universe), universe[:20])
+        except RuntimeError as e:
+            log.info("DRY RUN | nothing on disk yet, company_info would supply the list (%s)", e)
         return True
 
-    log.info("=" * 60)
-    log.info("DATA COLLECTION | mode=%s | %d tickers (+%d benchmarks)", mode, len(tickers), len(config.BENCHMARK_TICKERS))
-    log.info("=" * 60)
-
-    # (name, callable) in dependency order: macro is ticker-independent; prices
-    # and fundamentals are the heavy, failure-prone payloads, so they run last.
-    # company_info/sectors/corporate_events are free (CVM CAD + yfinance), so they
-    # run in every mode now, including update -- no BolsAI usage to ration.
-    # collectors.collect_company_info/collect_sectors/collect_corporate_events (the
-    # original BolsAI versions) stay importable but unused by default; see
-    # BOLSAI_EXIT_PLAN.md Task 5.
-    stages = [
-        ("macro", lambda: macro.collect_macro(mode)),
-        ("company_info", lambda: cvm_company_info.synthesize_company_info()),
-        ("sectors", lambda: cvm_sectors.build_sectors()),
-        ("corporate_events", lambda: yf_dividends.collect_splits_yf(all_tickers, mode)),
-    ]
-
-    for name, fn in stages:
+    for name in names:
         log.info("--- stage: %s ---", name)
         try:
-            fn()
+            stages[name]()
         except Exception as e:
             log.error("stage %s failed: %s", name, e, exc_info=True)
             return False
 
-    # After company_info, filter to only ATIVO tickers from the requested list.
-    # Benchmarks (ETFs) bypass company_info requirement and are always collected for prices.
-    active_all = _active_tickers()
-    active = [t for t in tickers if t in set(active_all)]
-    # Always include requested benchmarks; also include non-requested benchmarks
-    requested_benchmarks = [b for b in config.BENCHMARK_TICKERS if b in tickers]
-    other_benchmarks = [b for b in config.BENCHMARK_TICKERS if b not in tickers]
-    prices_tickers = sorted(set(active) | set(requested_benchmarks) | set(other_benchmarks))
-
-    recovered = _recover_stale_company_info_tickers(tickers, set(prices_tickers))
-    if recovered:
-        log.info("%d ticker(s) already on disk but missing/non-ATIVO in company_info -- "
-                  "including in the free yfinance price refresh anyway: %s",
-                  len(recovered), sorted(recovered)[:10])
-    prices_tickers = sorted(set(prices_tickers) | recovered)
-
-    log.info("filtered to %d/%d requested tickers (ATIVO) + %d benchmarks for prices",
-             len(active), len(tickers), len(requested_benchmarks) + len(other_benchmarks))
-
-    data_stages = [
-        ("prices",       lambda: _collect("prices", prices_tickers, mode)),
-        ("fundamentals", lambda: _collect("fundamentals", active, mode)),
-        ("dividends",    lambda: _collect("dividends", active, mode)),
-    ]
-
-    for name, fn in data_stages:
-        log.info("--- stage: %s ---", name)
-        try:
-            fn()
-        except Exception as e:
-            log.error("stage %s failed: %s", name, e, exc_info=True)
-            return False
-
-    log.info("=" * 60)
-    log.info("DONE. Next: python tests/data_collection/validate_vs_yfinance.py")
-    log.info("=" * 60)
+    log.info("DONE. Next: python -m src.build_dataset.build_ml_dataset")
     return True
 
 
 def main():
-    p = argparse.ArgumentParser(description="Staged data collection pipeline")
+    p = argparse.ArgumentParser(description="BR data collection pipeline")
     p.add_argument("--mode", choices=["prototype", "full_scale", "update"], default="prototype")
     p.add_argument("--tickers", nargs="+", help="override ticker list")
+    p.add_argument("--steps", nargs="+", choices=STAGES, default=STAGES,
+                   help="which stages to run (order is fixed; default: all)")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 
-    setup_logging()
-
-    if args.tickers:
-        tickers = [t.upper() for t in args.tickers]
-    elif args.mode == "prototype":
+    config.setup_logging("collection")
+    tickers = [t.upper() for t in args.tickers] if args.tickers else None
+    if tickers is None and args.mode == "prototype":
         tickers = config.PROTOTYPE_TICKERS
-    elif args.mode == "update":
-        tickers = _active_tickers()
-    elif args.mode == "full_scale" and not config.BOLSAI_API_KEY:
-        # No key: get_all_tickers() needs BolsAI's /stocks/ registry for fresh-ticker
-        # discovery. Fall back to the universe already on disk (company_info.parquet,
-        # itself CVM-sourced -- see cvm/company_info.py) so full_scale can still refresh
-        # every known ticker's history keylessly; new IPOs need a key to discover (S4,
-        # BOLSAI_EXIT_PLAN.md -- pre-existing limitation, not a new gap).
-        tickers = _active_tickers()
-    else:
-        tickers = collectors.get_all_tickers()
-
-    ok = run(args.mode, tickers, dry_run=args.dry_run)
-    sys.exit(0 if ok else 1)
+    sys.exit(0 if run(args.mode, tickers, dry_run=args.dry_run, steps=args.steps) else 1)
 
 
 if __name__ == "__main__":

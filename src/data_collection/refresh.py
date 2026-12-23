@@ -1,47 +1,20 @@
-"""refresh.py — one-command fast top-up for BR + US: macro, dividends, prices,
-fundamentals, tail-only by default. BR's "macro" stage also refreshes
-company_info/sectors/corporate_events (free CVM CAD + yfinance sources) --
-folded in 2026-08-20 so this "one-command" path doesn't silently skip them
-the way it used to (§6, DATA_LAYER_CORRECTNESS_PLAN.md); US has no
-equivalent (CVM is BR-only).
+"""refresh.py — one-command top-up for BR + US: macro, dividends, prices, fundamentals.
 
-Dividends and prices are now ONE pass, not two (2026-08-13): yfinance's
-actions=True response already carries the Dividends/Stock Splits columns
-alongside OHLCV, so collect_prices_yf(collect_dividends=True) extracts and
-writes dividends straight from the SAME fetch collect_prices_yf's own tail
-fetch makes for prices -- collect_dividends_yf's separate, dividends-only
-request is no longer needed for a ticker with nothing new. Two-pass shape
-per market: pass 1 is a tail-only fetch for EVERY ticker (full_refetch=set()),
-which also reports which tickers had a new dividend/split THIS window
-(collect_prices_yf's return value, the direct replacement for
-collect_dividends_yf's old return value); pass 2 forces a full-span
-re-fetch (price AND dividend history) for just that subset -- those are the
-only tickers whose stored adj_close can actually be stale. `--full` skips
-the two-pass split and does one full-span fetch for every ticker instead
-(still just one request per ticker, folding dividends in for free).
+Dividends come from the same yfinance response as prices, in two passes: a tail-only fetch for
+every ticker, then a full refetch only for tickers with a new dividend or split, whose stored
+adj_close is stale. `--full` refetches everyone in full. `--only dividends` has no price fetch
+to share, so it runs the standalone collector.
 
-`--only dividends` (dividends requested WITHOUT prices) is the one case with
-no price fetch to fold detection into -- falls back to the old standalone
-collect_dividends_yf call, kept only for that combination.
-
-Reuses the existing per-source collectors and their checkpoints as-is (BR
-mode "update", US mode "us_full_scale_v2") -- this module adds no new
-collection logic, only orchestration + the US fundamentals delta (below).
+BR's "macro" stage runs every market-wide table (br/pipeline.py's REFERENCE_STAGES).
 
 Usage (from project root):
     python -m src.data_collection.refresh                    # both markets, all stages
     python -m src.data_collection.refresh --market us
     python -m src.data_collection.refresh --only macro prices
-    python -m src.data_collection.refresh --full              # force full-span prices
+    python -m src.data_collection.refresh --full
     python -m src.data_collection.refresh --workers 12
 
-    # Long runs: keep the machine awake (even unplugged) so a laptop suspend
-    # doesn't freeze the run for hours mid-flight -- systemd-inhibit is native,
-    # no wrapper script needed. Deliberate tradeoff: this blocks suspend on
-    # battery too, trading the "auto-suspend saves a dying battery" safety net
-    # for the run actually finishing; safe because every collector here is
-    # checkpoint-resumable per ticker, so a hard power-off just stops the run,
-    # it doesn't corrupt anything.
+    # keep a laptop awake during long runs (resumable per ticker if it dies anyway)
     systemd-inhibit --what=sleep:idle python -m src.data_collection.refresh
 """
 
@@ -52,27 +25,20 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 from . import checkpoint, config
-from .br import macro as br_macro
-from .br.pipeline import _active_tickers, _collect, setup_logging
-from .cvm import company_info as cvm_company_info
-from .cvm import sectors as cvm_sectors
+from .br import pipeline as br_pipeline
 from .sec import crosswalk, fundamentals as sec_fundamentals, universe as sec_universe
 from .us.fred_collectors import collect_macro_us
-from .yf.dividends import collect_dividends_yf, collect_splits_yf
+from .yf.dividends import collect_dividends_yf
 from .yf.prices import collect_prices_yf
 
 log = logging.getLogger("refresh")
 
-# 8 triggered a real Yahoo 429 storm on US prices (2026-08-12): each thread paces
-# itself via YF_RATE_LIMIT_SLEEP independently, so the combined request rate scales
-# with workers. 4 matches collect_dividends_yf's own conservative default; pass
-# --workers explicitly for a larger backfill.
+# Each thread paces itself, so the request rate grows with workers. 8 triggered Yahoo 429s.
 DEFAULT_WORKERS = 4
-US_MODE = "us_full_scale_v2"  # reuse us/pipeline.py's checkpoints, not a fresh mode
+US_MODE = "us_full_scale_v2"  # shares us/pipeline.py's checkpoints
 ALL_STAGES = ["macro", "dividends", "prices", "fundamentals"]
 
-# First-ever run has no "refresh" checkpoint to diff against -- look back this
-# far rather than rebuilding every US company's fundamentals from scratch.
+# How far back to look for new filings when there is no checkpoint yet.
 FUNDAMENTALS_LOOKBACK_DAYS = 90
 
 
@@ -81,20 +47,11 @@ def _us_tickers() -> list[str]:
 
 
 def _refresh_us_fundamentals(all_priced: list[str]) -> None:
-    """Only companies with a new 10-K/10-Q filing since the last refresh --
-    sec/universe.build_filings() is already incrementally cached per quarter
-    (a rerun only re-fetches the current in-progress quarter), so this is
-    cheap on a warm cache. Deliberately narrower than
-    sec.fundamentals.collect_fundamentals_us's default "rebuild every
-    currently-priced ticker", which exists for the different case of a
-    derivation fix that must reach already-collected companies too.
+    """Rebuild only companies with a new 10-K/10-Q since the last refresh. After a parser fix,
+    run collect_fundamentals_us instead, which rebuilds everyone.
 
-    Deliberately does NOT forward this module's own `--workers` (tuned for
-    Yahoo's throttle, see DEFAULT_WORKERS) into collect_fundamentals_us --
-    SEC's real limit is enforced globally by sec/http.py's throttle lock
-    regardless of thread count, so collect_fundamentals_us's own workers=8
-    default (tuned for that lock) shouldn't be silently downgraded to a
-    value picked for a different vendor's different throttle.
+    `--workers` isn't passed on: it is tuned for Yahoo, while SEC's limit is enforced by the
+    lock in sec/http.py.
     """
     cp = checkpoint.load("us_fundamentals_delta", "refresh")
     since = cp.get("last_run")
@@ -119,14 +76,10 @@ def _refresh_us_fundamentals(all_priced: list[str]) -> None:
 
 def _refresh_prices_and_dividends(tickers: list[str], mode: str, stages: set[str], full: bool,
                                    workers: int, **price_kwargs) -> None:
-    """Shared BR/US orchestration for the folded prices+dividends pass (see
-    module docstring). `price_kwargs` forwards market-specific overrides
-    (price_dir/dividend_dir/suffix/floor) straight to collect_prices_yf.
-    """
+    """The prices+dividends pass for either market (see module docstring). `price_kwargs` goes
+    straight to collect_prices_yf."""
     if "prices" not in stages:
         if "dividends" in stages:
-            # No price fetch to fold detection into -- the one case that still
-            # needs the old standalone collector.
             log.info("--- dividends (%d tickers) ---", len(tickers))
             dividend_dir = price_kwargs.get("dividend_dir")
             suffix = price_kwargs.get("suffix")
@@ -150,36 +103,20 @@ def _refresh_prices_and_dividends(tickers: list[str], mode: str, stages: set[str
                            collect_dividends=want_dividends, **price_kwargs)
 
 
+def _run_br(steps: tuple[str, ...]) -> None:
+    if not br_pipeline.run("update", steps=steps):
+        raise SystemExit("BR refresh aborted: a stage failed, see the log above")
+
+
 def _refresh_br(stages: set[str], full: bool, workers: int) -> None:
-    tickers = _active_tickers()
     if "macro" in stages:
-        log.info("--- BR macro ---")
-        br_macro.collect_macro("update")
+        _run_br(br_pipeline.REFERENCE_STAGES)
 
-        # company_info/sectors/corporate_events are free (CVM CAD + yfinance) and
-        # pipeline.py already runs them in every mode ("no BolsAI usage to ration") --
-        # folded in under the same "macro" stage here so refresh.py's one-command
-        # top-up doesn't skip them (previously only `pipeline.py --mode update` did,
-        # so a status change or new split never reached this path -- §6,
-        # DATA_LAYER_CORRECTNESS_PLAN.md).
-        log.info("--- BR company_info ---")
-        cvm_company_info.synthesize_company_info()
-        log.info("--- BR sectors ---")
-        cvm_sectors.build_sectors()
-        log.info("--- BR corporate_events ---")
-        all_tickers = sorted(set(tickers) | set(config.BENCHMARK_TICKERS))
-        collect_splits_yf(all_tickers, "update")
-
-    _refresh_prices_and_dividends(tickers, "update", stages, full, workers)
+    if stages & {"prices", "dividends"}:
+        _refresh_prices_and_dividends(br_pipeline.price_universe(), "update", stages, full, workers)
 
     if "fundamentals" in stages:
-        log.info("--- BR fundamentals (%d tickers) ---", len(tickers))
-        # Routed through pipeline._collect (config.DATA_SOURCE) rather than calling a
-        # vendor collector directly -- this module used to hardcode collect_fundamentals_yf,
-        # which silently bypassed the CVM rebuild (BUG-1: yfinance's BR financials are
-        # wrong in level, not just thin -- see BOLSAI_EXIT_PLAN.md). One dispatcher, one
-        # place to flip the source, instead of two independently-tracked switches.
-        _collect("fundamentals", tickers, "update")
+        _run_br(("fundamentals",))
 
 
 def _refresh_us(stages: set[str], full: bool, workers: int) -> None:
@@ -209,7 +146,7 @@ def main():
     p.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     args = p.parse_args()
 
-    setup_logging()
+    config.setup_logging("refresh")
     stages = set(args.only)
 
     if args.market in ("br", "both"):

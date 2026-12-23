@@ -1,6 +1,5 @@
 """
-Top-50 ML-readiness audit — see TOP50_ML_READINESS_AUDIT.md for the report
-this script generates.
+Top-50 ML-readiness audit; writes its report to REPORT_PATH.
 
 Scope: the 50 most-traded tickers (by summed traded_amount) from the
 validated start date (2011-04-01, see report §1) onward. Restricting to a
@@ -41,7 +40,12 @@ BIG_JUMP_LOG_RETURN = MIN_DETECTABLE_JUMP  # reuse repair.py's own "not normal m
 ADJ_DISCONTINUITY_ADJ_PCT = 0.5   # adj_close moves >= 50% day-over-day...
 ADJ_DISCONTINUITY_RAW_PCT = 0.10  # ...while raw close moves < 10% -> adjustment-factor bug, not a real move
 FUND_COVERAGE_WARN = 0.90
-REPORT_PATH = ROOT / "TOP50_ML_READINESS_AUDIT.md"
+COLUMNS = [
+    "ticker", "trade_date", "traded_amount", "log_return", "open", "high", "low", "close", "adj_close",
+    "volume", "reference_date", "fundamentals_available_date", "has_fundamentals",
+    "adj_close_precision_degraded", "pl", "sector",
+]
+REPORT_PATH = ROOT / "artifacts/reports/TOP50_ML_READINESS_AUDIT.md"
 
 # Known raw-data fabrication: CCTY3's entire price history is a byte-for-byte
 # copy of CCRO3's despite a different cvm_code (see report §2, critical
@@ -53,8 +57,8 @@ def build_universe(df):
     """Point-in-time-safe for this purpose: rank by traded_amount summed only
     over [START_DATE, dataset end] -- no pre-2011 volume, no future
     information beyond "we know it now" (this is a fixed backtest/training
-    universe for phase 1, not a per-date rebalanced production universe --
-    see TOP50_UNIVERSE_VALIDATION.md for that separate design question)."""
+    universe for phase 1, not a per-date rebalanced production universe;
+    build_top50_universe.py does that)."""
     window = df[df["trade_date"] >= START_DATE]
     ranked = window.groupby("ticker")["traded_amount"].sum().sort_values(ascending=False)
     ranked = ranked[~ranked.index.isin(EXCLUDE_FABRICATED)]
@@ -120,7 +124,7 @@ def check_unexplained_jumps(df, tickers, events):
 
 def main():
     print("Loading dataset...")
-    df = pd.read_parquet(OUTPUT_PATH)
+    df = pd.read_parquet(OUTPUT_PATH, columns=COLUMNS)
     company_info = pd.read_parquet(COMPANY_INFO_PATH)
     events = None
     if CORPORATE_EVENTS_PATH.exists():
@@ -302,7 +306,7 @@ def main():
         "pre-2011 volume so a name that was heavily traded in 2005 but thin since can't crowd out a "
         "name that's been consistently liquid throughout the actual training window. This is a **fixed** "
         "universe for this initial ML-agent phase, not a point-in-time-rebalanced production universe -- "
-        "see `TOP50_UNIVERSE_VALIDATION.md` for that separate (still open) design question.\n"
+        "see `build_top50_universe.py` for that.\n"
     )
     lines.append(
         "**Resolved:** the raw #36 candidate, `CCTY3`, was excluded and replaced by the next-ranked "
@@ -384,8 +388,7 @@ def main():
         "- **`BHIA3`** (53-day gap, 2024-04-29..2024-06-21): **BolsAI collection gap, not a real "
         "suspension.** yfinance shows continuous normal-volume trading through the entire window, "
         "matching our data exactly on both edges (7.30 on 04-29, 5.71 on resumption). **Fixed**: "
-        "backfilled 36 rows via the existing `backfill_price_gap()` (yfinance, with the "
-        "`_flat_run_fraction` fabrication guard already in place from a prior investigation).\n"
+        "backfilled 36 rows from yfinance.\n"
         "- **`BHIA3`** (second gap, surfaced after the fix above: 47 days, 2015-02-18..2015-04-06): "
         "**legitimate, not a bug.** `BHIA3`'s 2015 predecessor (`VVAR3`, pre-rename) shows only 4 real "
         "trades in this window (volumes 100-700, 1-4 trades/day) -- confirmed via BolsAI's live API. "
@@ -441,7 +444,7 @@ def main():
         "training set (per the project's phased validate-then-scale approach) but is a research-design "
         "caveat, not a data-integrity one: a backtest confined to this universe will not see how the "
         "strategy would have handled a name that was top-50 in, say, 2015 and delisted by 2020. "
-        "`TOP50_UNIVERSE_VALIDATION.md` covers the point-in-time-rebalanced alternative for when that "
+        "`build_top50_universe.py` is the point-in-time-rebalanced alternative for when that "
         "matters.\n"
     )
 
@@ -468,6 +471,7 @@ def main():
                  f"(`python tests/build_dataset/test_top50_ml_readiness.py`).")
     lines.append("")
 
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text("\n".join(lines))
 
     if n_not_ready:

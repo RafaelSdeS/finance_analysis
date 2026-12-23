@@ -14,18 +14,11 @@ log = logging.getLogger("cvm")
 
 CROSSWALK_PATH = config.CVM_DIR / "fca_crosswalk.parquet"
 
-# (?=.*[A-Z]) rejects pure-digit matches -- a few FCA filings put the numeric
-# CVM registration code (e.g. "023574") in the Codigo_Negociacao field instead
-# of a real B3 ticker; [A-Z0-9]{4} alone accepted those (confirmed on disk:
-# tickers "11215"/"23574"/"25585", each == that row's own cvm_code).
+# (?=.*[A-Z]) rejects all-digit values: some filings put the CVM code in the ticker field.
 _TICKER = re.compile(r"^(?=.*[A-Z])[A-Z0-9]{4}(?:[3-8]|11)$")
 _FCA_COLS = ["ticker", "cnpj", "corporate_name", "end_trading", "year"]
 
-# Tickers with no Codigo_Negociacao in any FCA year (crosswalk.py's documented 2010-2017
-# blank-field + survivor-style limits, or a filer whose FCA simply never lists this exact
-# code) -- confirmed 2026-08-19 to all have real CVM statement data under these CNPJs
-# (verified via cvm/statements.py's cnpj-keyed lookup), just no ticker link. Same pattern as
-# sec/crosswalk.py's CIK_OVERRIDES. cnpj/corporate_name seeded from company_info.parquet.
+# Tickers no FCA filing lists, checked by hand to have CVM statements under these CNPJs.
 TICKER_CNPJ_OVERRIDES = {
     "AMAR3": ("61189288000189", "MARISA LOJAS SA"),
     "BPAC11": ("30306294000145", "BANCO BTG PACTUAL S/A"),
@@ -48,24 +41,12 @@ TICKER_CNPJ_OVERRIDES = {
 
 
 def build_crosswalk() -> pd.DataFrame:
-    """ticker -> cnpj, cvm_code, corporate_name, end_trading. Latest FCA wins per ticker.
-    Per-year FCA rows cached to data/raw/br/cvm/fca_{year}.parquet; only the current
-    year is re-downloaded on rerun (new filings arrive all year).
+    """ticker -> cnpj, cvm_code, corporate_name, end_trading; the latest FCA wins. Cached per year
+    in data/raw/br/cvm/fca_{year}.parquet, and only the current year is downloaded again.
 
-    Two real limits, both verified live against CVM's own zips (2026-08-15), not
-    just this repo's cache:
-      1. Codigo_Negociacao (the trading code itself) is 100% blank in every FCA
-         filing 2010-2017 -- populated only from 2018 on. A company that delisted
-         before 2018 can never get a ticker from this source, regardless of
-         START_YEAR (http.py) or how many years are re-scanned.
-      2. FCA reports the code AS OF FILING, survivor-style, same failure mode as
-         SEC's company_tickers.json (see sec/universe.py's docstring): a ticker
-         that was renamed or delisted stops appearing in ANY subsequent year's
-         file. Confirmed on KROT3 -> COGN3 (2019 rename): KROT3 appears in zero
-         FCA years 2018-2026, only COGN3 does. This crosswalk cannot recover a
-         renamed/delisted ticker no matter which years are scanned -- see
-         build_dataset/terminal_events.find_rename_candidates() for the
-         registry-status-based recovery path instead.
+    Limits of the source: the trading code is blank in every filing before 2018, and it is the
+    code as of filing. A ticker renamed or delisted before then can't be recovered here; see
+    build_dataset/terminal_events.find_rename_candidates().
     """
     config.CVM_DIR.mkdir(parents=True, exist_ok=True)
     current = date.today().year
@@ -118,7 +99,7 @@ def build_crosswalk() -> pd.DataFrame:
     else:
         df["cvm_code"] = None
         log.warning("filing_dates.parquet missing — cvm_code left null "
-                    "(run: python -m src.data_collection.br.cvm_statements --step filing_dates)")
+                    "(run: python -m src.data_collection.br.pipeline --mode update --steps filing_dates)")
 
     df["end_trading"] = pd.to_datetime(df["end_trading"], errors="coerce")
     df.to_parquet(CROSSWALK_PATH, index=False)

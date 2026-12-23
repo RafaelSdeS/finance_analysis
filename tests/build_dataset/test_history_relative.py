@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Per-ticker own-history z-scores (compute_history_relative_features, R1 in
-docs/PER_TICKER_SCALING_PLAN.md): no-lookahead, warm-up prefix shape,
+Per-ticker own-history z-scores (compute_history_relative_features): no-lookahead, warm-up prefix shape,
 quarterly (not daily-redundant) fundamentals rolling, and NaN/IQR=0 handling.
 
 Run from project root: python tests/build_dataset/test_history_relative.py

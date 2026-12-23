@@ -1,10 +1,7 @@
 """
-risk.py -- the risk model Σ (proposal §2, "The risk model Σ -- do not skip
-this"): a sample covariance of 30-500 assets over overlapping windows is
-numerically garbage (ill-conditioned, sometimes singular when the trailing
-window is shorter than the asset count) -- Ledoit-Wolf shrinkage toward a
-scaled identity is not optional here, it's what keeps the optimizer (§2.4)
-solvable and its output attributable to α rather than to Σ noise.
+risk.py -- the risk model: covariance with Ledoit-Wolf shrinkage. The raw sample covariance of
+30-500 assets is ill-conditioned, or singular when the window is shorter than the asset count, and
+the optimizer would act on its noise.
 """
 
 import numpy as np
@@ -13,10 +10,8 @@ from sklearn.covariance import LedoitWolf
 
 
 def shrinkage_cov(returns_window: pd.DataFrame) -> pd.DataFrame:
-    """returns_window: DataFrame[date, ticker] of daily simple returns (wide,
-    one column per ticker). Tickers with any NaN in the window are dropped
-    (LedoitWolf needs a complete matrix) -- returns a DataFrame indexed and
-    columned by the surviving tickers, same order."""
+    """Shrunk covariance of daily returns (DataFrame[date, ticker]). Tickers with any NaN in the
+    window are dropped."""
     clean = returns_window.dropna(axis=1, how="any")
     if clean.shape[1] == 0 or clean.shape[0] == 0:
         return pd.DataFrame(index=[], columns=[])
@@ -25,9 +20,7 @@ def shrinkage_cov(returns_window: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_cash_row_col(sigma: pd.DataFrame, cash_key: str = "cash") -> pd.DataFrame:
-    """Append a zero-variance, zero-covariance cash row/col (proposal §5:
-    "Σ row/col for cash ≈ 0" -- cash's return is the known CDI carry, not a
-    random variable the optimizer needs to hedge against)."""
+    """Append a zero row/column for cash: its return is known, so it carries no risk."""
     sigma = sigma.copy()
     sigma[cash_key] = 0.0
     sigma.loc[cash_key] = 0.0
@@ -35,9 +28,7 @@ def add_cash_row_col(sigma: pd.DataFrame, cash_key: str = "cash") -> pd.DataFram
 
 
 def condition_number(sigma: pd.DataFrame) -> float:
-    """np.linalg.cond of the raw matrix. Don't call this on a cash-augmented
-    Σ (add_cash_row_col makes it deliberately singular; cond() there is
-    meaningless) -- check conditioning before adding the cash row/col."""
+    """Condition number. Check it before adding the cash row, which makes the matrix singular."""
     return float(np.linalg.cond(sigma.to_numpy()))
 
 

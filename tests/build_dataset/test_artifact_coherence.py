@@ -8,7 +8,7 @@
 #
 # Feature scaling is deliberately out of scope here: nothing in src/portfolio/
 # consumes feature_scaler.joblib (LightGBM is scale-invariant, see
-# docs/PORTFOLIO_IMPLEMENTATION_PLAN.md pothole P4), so scale_features.py's
+# docs/archive/PORTFOLIO_IMPLEMENTATION_PLAN.md pothole P4), so scale_features.py's
 # output is not a build artifact this test needs to track.
 #
 # Run from project root:

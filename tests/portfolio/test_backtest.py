@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -22,7 +23,6 @@ sys.path.insert(0, str(ROOT))
 from src.portfolio.backtest import (  # noqa: E402
     buy_and_hold_curve, cdi_curve, equal_weight_fn, run_backtest,
 )
-from tests.test_utils import print_check, print_header, print_section_end  # noqa: E402
 
 
 def _reference_sim(prices: dict, membership_periods: dict, weights_of, one_way_cost, initial_value=1.0):
@@ -73,7 +73,6 @@ def _two_ticker_panel():
 
 
 def test_forced_exit_and_compounding():
-    passed = failed = 0
     dates, a_prices, b_prices, prices_df, cdi_df = _two_ticker_panel()
 
     membership_df = pd.DataFrame([
@@ -90,28 +89,21 @@ def test_forced_exit_and_compounding():
     ref_curve, ref_log = _reference_sim(ref_prices, ref_periods, ref_weights_of, one_way_cost)
 
     curve_ok = all(np.isclose(curve[d], ref_curve[d]) for d in dates)
-    print_check("equity curve matches independent reference simulator", bool(curve_ok))
-    passed, failed = passed + curve_ok, failed + (not curve_ok)
+    assert curve_ok, "equity curve matches independent reference simulator"
 
     turnover_ok = all(
         np.isclose(log.iloc[i]["turnover"], ref_log[i]["turnover"]) for i in range(len(ref_log))
     )
-    print_check("per-rebalance turnover matches reference", bool(turnover_ok))
-    passed, failed = passed + turnover_ok, failed + (not turnover_ok)
+    assert turnover_ok, "per-rebalance turnover matches reference"
 
     forced_exit_ok = log.iloc[1]["turnover"] > 0.9 and log.iloc[1]["n_holdings"] == 1
-    print_check(
+    assert forced_exit_ok, (
         "B's forced exit at the 2nd rebalance is counted as real turnover "
-        "even though equal_weight_fn never mentioned B",
-        bool(forced_exit_ok), f"turnover={log.iloc[1]['turnover']:.4f}, n_holdings={log.iloc[1]['n_holdings']}",
-    )
-    passed, failed = passed + forced_exit_ok, failed + (not forced_exit_ok)
-
-    return passed, failed
+        "even though equal_weight_fn never mentioned B"
+        f" -- turnover={log.iloc[1]['turnover']:.4f}, n_holdings={log.iloc[1]['n_holdings']}")
 
 
 def test_zero_cost_noop_reproduces_buy_and_hold():
-    passed = failed = 0
     dates, a_prices, b_prices, prices_df, cdi_df = _two_ticker_panel()
 
     # both tickers stay in the universe for the whole span -- no forced exits
@@ -133,14 +125,10 @@ def test_zero_cost_noop_reproduces_buy_and_hold():
         for d in dates
     }
     curve_ok = all(np.isclose(curve[d], expected[d]) for d in dates)
-    print_check("zero-cost no-op run reproduces a static 50/50 buy-and-hold exactly", bool(curve_ok))
-    passed, failed = passed + curve_ok, failed + (not curve_ok)
+    assert curve_ok, "zero-cost no-op run reproduces a static 50/50 buy-and-hold exactly"
 
     no_trade_ok = (log["turnover"].iloc[1:] < 1e-9).all()
-    print_check("turnover is ~0 at every rebalance after the first (true no-op)", bool(no_trade_ok))
-    passed, failed = passed + no_trade_ok, failed + (not no_trade_ok)
-
-    return passed, failed
+    assert no_trade_ok, "turnover is ~0 at every rebalance after the first (true no-op)"
 
 
 def test_cdi_curve():
@@ -149,8 +137,7 @@ def test_cdi_curve():
     curve = cdi_curve(cdi_df, initial_value=2.0)
     expected = 2.0 * np.cumprod(1 + cdi_df["cdi"].to_numpy() / 100)
     ok = np.allclose(curve.to_numpy(), expected)
-    print_check("cdi_curve matches independent cumprod", bool(ok))
-    return int(ok), int(not ok)
+    assert ok, "cdi_curve matches independent cumprod"
 
 
 def test_buy_and_hold_curve():
@@ -159,20 +146,8 @@ def test_buy_and_hold_curve():
     curve = buy_and_hold_curve(prices, initial_value=3.0)
     expected = 3.0 * prices / prices.iloc[0]
     ok = np.allclose(curve.to_numpy(), expected.to_numpy())
-    print_check("buy_and_hold_curve matches direct normalization", bool(ok))
-    return int(ok), int(not ok)
-
-
-def main():
-    print_header("test_backtest")
-    p1, f1 = test_forced_exit_and_compounding()
-    p2, f2 = test_zero_cost_noop_reproduces_buy_and_hold()
-    p3, f3 = test_cdi_curve()
-    p4, f4 = test_buy_and_hold_curve()
-    passed, failed = p1 + p2 + p3 + p4, f1 + f2 + f3 + f4
-    print_section_end(passed, failed)
-    return failed == 0
+    assert ok, "buy_and_hold_curve matches direct normalization"
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    raise SystemExit(pytest.main([__file__]))

@@ -1,12 +1,6 @@
 """
-fred_collectors.py — FRED (St. Louis Fed) macro series, for the US pipeline.
-
-Keyless: fredgraph.csv?id={series} returns a series' full history in one
-request (verified 2026-07-28: CPIAUCNS -> 1913-01-01..present, 1,363 rows).
-Unlike BCB's collect_macro, no date-chunking or incremental fetch is needed —
-each run refetches the whole series (cheap: ~1-2k rows, one request) and
-_merge_save's dedup keeps it idempotent, same contract as every other
-collector. See config.py's FRED_SERIES for per-series frequency/units.
+fred_collectors.py — US macro series from FRED, keyless. Each run refetches the full series,
+which is one small request. See config.FRED_SERIES for frequencies and units.
 """
 
 import io

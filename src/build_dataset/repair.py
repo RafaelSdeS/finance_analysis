@@ -10,73 +10,33 @@ ADJ_PRICE_COLS = ["adj_open", "adj_high", "adj_low", "adj_close"]
 RAW_PRICE_COLS = ["open", "high", "low", "close"]
 VOLUME_COLS = ["volume", "volume_adjusted"]
 
-# Tickers where the vendor's plain (non-adj_*) OHLC is ALSO unadjusted for a
-# real split -- not just adj_close, which is what this repair normally
-# assumes is the only column needing it (raw close/open/high/low are meant to
-# show real historical nominal jumps at genuine corporate events, so they're
-# left alone for every other ticker). Confirmed for TIMS3 by directly
-# cross-checking against TIMP3 (the real pre-2020-08-31 entity, spliced in via
-# ticker_continuity.json): TIMP3's OHLC is exactly 100.00x TIMS3's own native
-# OHLC on all 2,273 overlapping trading dates 2011-08-03..2020-10-09 (std
-# <0.4%, not market noise), and TIMP3's basis is the one consistent with CVM's
-# real fundamentals (shares_outstanding x close_price implies a plausible
-# ~R$28B TIM market cap in 2019 off TIMP3's close; TIMS3's own native close
-# implies ~R$280M, implausible for TIM). This -- not a missed corporate-share-
-# count update -- is what caused test_unit_scale_invariants.py's
-# market_cap/shares==close check to flag TIMS3 worst (ratio ~99x): CVM
-# fundamentals were correctly spliced from TIMP3, but merge.py's close-price-
-# at-filing lookup and this repair both compare against raw `close`, which
-# for TIMS3 alone carries the same defect adj_close already gets fixed for
-# ("TIMS3's /10000 arrives as two /100 jumps", see below) -- just never
-# applied to the non-adj_* columns (confirmed 2026-08-22).
+# Raw OHLC is normally left alone, since it should show the nominal jump at a split. TIMS3's is
+# itself unadjusted: TIMP3 (the same company before the rename) trades at exactly 100x it on
+# every overlapping date, and only TIMP3's level fits CVM's share count.
 RAW_OHLC_ALSO_UNADJUSTED = {"TIMS3"}
 
-# An event is only detectable when its raw jump ln(1/factor) stands out from
-# normal market moves (0.3 ≈ ±35%); the observed return must match it within
-# JUMP_MATCH_TOL. The window is wide because corporate_events dates are
-# month-granular (most are recorded as the 1st of the month).
+# An event is detectable only when its jump ln(1/factor) stands out from normal moves (0.3 is
+# about ±35%), and the observed return must match within JUMP_MATCH_TOL. The window is wide
+# because event dates are often recorded as the 1st of the month.
 MIN_DETECTABLE_JUMP = 0.3
 JUMP_MATCH_TOL = 0.15
 EVENT_WINDOW_DAYS = (-10, 35)
 
-# ponytail: a persistence guard (reject a matched jump unless the new price
-# level actually holds for ~a month afterward, not just the triggering day)
-# was investigated 2026-07-24 as defense-in-depth against a coincidental
-# market move being mistaken for a split. Two independent designs were tried
-# and both produced false rejections against the REAL 67-event dataset: every
-# one of BGIP4/CASH3/LUXM4/PATI4/RANI3/SBSP3's matches traces to a genuinely
-# recorded corporate_events.parquet entry (confirmed by inspection, incl.
-# PATI4's ~annual small bonus-share splits and SBSP3's clustered restructuring
-# sequence), not a coincidental move -- ordinary volatility on illiquid/
-# small-ratio tickers swamps any window/tolerance loose enough to admit them,
-# so no threshold both keeps these and would reject a hypothetical misfire.
-# Zero actual misfires have been found in the current dataset (see the audit
-# for the full persistence check performed by hand). Not implemented -- would
-# add real complexity to already-delicate matching logic for a risk that
-# remains theoretical. Revisit only if a future ticker's repair is found to
-# have actually misfired.
+# Don't add a guard that requires the new price level to persist. Every design tried rejected
+# real recorded events, since illiquid tickers are too volatile, and no misfire has been found.
 
 
 def repair_unadjusted_splits(prices):
     """Rescale adj_* history where the source left a split/inplit unadjusted.
 
-    corporate_events.parquet is the audit log of all splits. Most are already
-    baked into adj_close upstream, but ~45 events are not: the raw jump
-    ln(1/factor) shows up verbatim in the daily return (a fake ±90-99.99%
-    move that poisons returns, volatility, drawdown and any reward built on
-    them). Detect that jump near each recorded event date and divide all
-    adj_* history before it by the factor, making the series continuous.
+    Most recorded events are already baked into adj_close. Where one isn't, the raw jump
+    ln(1/factor) shows up as a fake daily return. Find it near the event date and divide all
+    earlier adj_* prices by the factor. Volume is multiplied by it, so dollar volume holds.
 
-    Also rescales volume and volume_adjusted by the same factor (a 1:4 split
-    divides prices by 4 and multiplies volume by 4 — same economic activity,
-    more shares). Used by amihud_illiquidity and turnover_ratio features.
+    Events are recorded under the ticker of the time, so they are also matched against every
+    later name in the continuity map.
 
-    ponytail: events with |ln(1/factor)| < 0.3 can't be told apart from
-    market moves and are left alone.
-
-    Events are keyed under each company's ticker at the time of the split.
-    Rekey through the continuity map to translate old-name events to new names,
-    so that splits recorded under VVAR3 still match BHIA3 rows (after rename chains).
+    ponytail: events with |ln(1/factor)| < 0.3 can't be told apart from market moves.
     """
     if not CORPORATE_EVENTS_PATH.exists():
         print("corporate_events.parquet missing — skipping split repair")
@@ -87,50 +47,37 @@ def repair_unadjusted_splits(prices):
     ev["date"] = pd.to_datetime(ev["date"])
     ev = ev[np.abs(np.log(1.0 / ev["factor"])) >= MIN_DETECTABLE_JUMP]
 
-    # Rekey events through continuity map: if a split is recorded under an old ticker
-    # (e.g. VVAR3 has a split), add a copy keyed under the new ticker (BHIA3, eventually)
-    # so the repair logic can match rows regardless of which name they're under in prices.
-    if CONTINUITY_PATH.exists():
-        events_map = json.loads(CONTINUITY_PATH.read_text()).get("events", [])
-        # Build a ticker-to-all-descendants map: VVAR3 -> [VVAR3, VIIA3, BHIA3]
-        # (resolve chains via repeated application)
-        descendants = {}
-        for e in events_map:
-            if e.get("type") not in ("tender", "keep_separate"):
-                old, new = e.get("old"), e.get("new")
-                if old and new:
-                    # VVAR3 -> VIIA3: if VVAR3 had descendants, they now belong to VIIA3
-                    if old in descendants:
-                        descendants[new] = descendants[old] | {new}
-                        del descendants[old]
-                    else:
-                        descendants[old] = {old}
-                    descendants[new] = descendants.get(new, {new}) | {new, old}
-        # Duplicate each event keyed under old names to new names
-        new_rows = []
-        for _, e in ev.iterrows():
-            ticker = e.get("ticker")
-            if ticker and ticker in descendants:
-                for desc_ticker in descendants[ticker]:
-                    if desc_ticker != ticker:
-                        e_copy = e.copy()
-                        e_copy["ticker"] = desc_ticker
-                        new_rows.append(e_copy)
-        if new_rows:
-            ev = pd.concat([ev, pd.DataFrame(new_rows)], ignore_index=True)
+    events_map = json.loads(CONTINUITY_PATH.read_text()).get("events", [])
+    # ticker -> every name in its chain: VVAR3 -> {VVAR3, VIIA3, BHIA3}
+    descendants = {}
+    for e in events_map:
+        if e.get("type") not in ("tender", "keep_separate"):
+            old, new = e.get("old"), e.get("new")
+            if old and new:
+                if old in descendants:
+                    descendants[new] = descendants[old] | {new}
+                    del descendants[old]
+                else:
+                    descendants[old] = {old}
+                descendants[new] = descendants.get(new, {new}) | {new, old}
+    new_rows = []
+    for _, e in ev.iterrows():
+        ticker = e.get("ticker")
+        if ticker and ticker in descendants:
+            for desc_ticker in descendants[ticker]:
+                if desc_ticker != ticker:
+                    e_copy = e.copy()
+                    e_copy["ticker"] = desc_ticker
+                    new_rows.append(e_copy)
+    if new_rows:
+        ev = pd.concat([ev, pd.DataFrame(new_rows)], ignore_index=True)
 
     print()
     print("=" * 80)
     print("REPAIRING UNADJUSTED SPLITS IN adj_* PRICES")
     print("=" * 80)
 
-    # Cast volume columns to float up front: the in-place rescale below
-    # multiplies a SLICE of these (generally non-integer factor) while the
-    # column is still int64, which pandas already warns is deprecated
-    # (silently upcasting only that slice) and will be a hard error in a
-    # future version. Casting the whole column once here avoids the warning;
-    # the final .round().astype("int64") below still converts back after all
-    # rescaling is done (share counts round-trip exactly).
+    # float while rescaling (pandas deprecates upcasting an int64 slice); back to int64 below
     for c in VOLUME_COLS:
         if c in prices.columns:
             prices[c] = prices[c].astype("float64")
@@ -146,12 +93,9 @@ def repair_unadjusted_splits(prices):
         price_cols = ADJ_PRICE_COLS + RAW_PRICE_COLS if ticker in RAW_OHLC_ALSO_UNADJUSTED \
             else ADJ_PRICE_COLS
 
-        # The audit log's factor direction is inconsistent (SBSP3 records 0.2
-        # where the observed basis change is x5, ETER3 records 100 for /100),
-        # and one event can manifest as several re-anchoring steps days apart
-        # (TIMS3's /10000 arrives as two /100 jumps). So: match the jump in
-        # BOTH directions, always repair the EARLIEST unrepaired jump first,
-        # and rescan until the ticker's windows are clean.
+        # The log's factor direction is inconsistent and one event can show up as several steps
+        # days apart (TIMS3's /10000 is two /100 jumps). So match both directions, repair the
+        # earliest jump first and rescan until clean.
         applied = set()
         for _ in range(2 * len(g_ev) + 2):  # bound: each pass fixes a new day
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -176,11 +120,6 @@ def repair_unadjusted_splits(prices):
             jump, factor = best
             applied.add(dates[jump])
             prices.loc[g_idx[:jump], price_cols] /= factor
-            # volume scales OPPOSITE to price: 1:4 split divides price by 4,
-            # multiplies volume by 4 (same economic activity, more shares
-            # outstanding trading it) so that volume*price (dollar volume)
-            # stays invariant across the splice -- same invariant
-            # continuity.py's merger-ratio volume scaling preserves.
             vol_cols_present = [c for c in VOLUME_COLS if c in prices.columns]
             if vol_cols_present:
                 prices.loc[g_idx[:jump], vol_cols_present] *= factor
@@ -189,9 +128,6 @@ def repair_unadjusted_splits(prices):
             print(f"  {ticker} {pd.Timestamp(dates[jump]).date()}: rescaled "
                   f"{jump} rows before factor-{factor:g} basis change")
 
-    # volume is a share count -- round back to int so the /factor divisions
-    # above don't silently upcast the whole column to float (share counts
-    # round-trip exactly; the /factor is always a clean split ratio).
     for c in VOLUME_COLS:
         if c in prices.columns:
             prices[c] = prices[c].round().astype("int64")
@@ -201,33 +137,13 @@ def repair_unadjusted_splits(prices):
 
 
 def repair_isolated_adj_close_glitches(prices):
-    """Snap back a single-day adj_close value that's inconsistent with both of
-    its neighbors, while raw close is fine.
+    """Fix a one-day adj_close value that disagrees with both neighbours while raw close is fine
+    (a vendor batch defect hitting many tickers on the same dates).
 
-    Root-caused 2026-08-21 (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md, and
-    TOP50_ML_READINESS_AUDIT.md's PETR4/ITUB4/SBSP3/BBDC4/BBAS3/ITSA4/GGBR4/
-    GOAU4/VIVT3 findings): a vendor batch defect corrupts adj_close for one
-    day on two specific calendar dates (2012-02-22, 2020-11-20) -- confirmed
-    dataset-wide (92 rows / 58 tickers, unrelated sectors, no matching
-    corporate_events entry), not a per-company corporate action.
-
-    Detection works on ratio = adj_close/close instead of the raw return:
-    on an ordinary day (even a huge real price move) ratio is flat, because
-    close and adj_close move together. A REAL split changes ratio once and
-    it STAYS changed. Only a data glitch makes ratio jump on day D and land
-    back near its day-(D-1) level by day D+1.
-
-    That's not quite airtight on its own, though (found 2026-08-21, AFLT3):
-    if raw `close` itself has an isolated one-day error (unrelated to any
-    split) sitting right after `repair_unadjusted_splits` has ALREADY made
-    adj_close continuous, the ratio pulses and reverts for exactly the same
-    shape -- but here `close` is the broken side, and "fixing" adj_close
-    would overwrite an already-correct value with a wrong one, reintroducing
-    the very discontinuity `repair_unadjusted_splits` just removed. So also
-    require `close` itself to stay flat across the window: a real glitch
-    only ever shows up in one side of the ratio, never both.
-
-    Repair: hold the prior day's (confirmed-good) ratio through the bad row.
+    Uses ratio = adj_close/close: flat on ordinary days, changed for good by a real split, and
+    changed then back again only by a glitch. `close` must also be flat across the window,
+    otherwise it is the broken side and adj_close is right. The bad row gets the previous day's
+    ratio.
     """
     print()
     print("=" * 80)

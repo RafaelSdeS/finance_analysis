@@ -1,17 +1,8 @@
 """
-backtest.py -- quarterly-rebalanced portfolio backtest harness (proposal
-§2.3/Phase 2a). Buy-and-hold between rebalances: weights DRIFT with prices
-until the next rebalance re-targets them. This is deliberate, not an
-approximation -- it's what lets a no-trade band's "winners run" behavior
-actually show up in the equity curve; daily-renormalizing to constant
-weights would silently erase exactly the behavior this pipeline exists to
-test (proposal §4.3).
+backtest.py -- portfolio backtest harness. Weights drift with prices between rebalances instead
+of being reset daily: that is what lets "winners run", the behavior a no-trade band exists for.
 
-Universe churn (a name can exit the point-in-time liquid universe between
-rebalances) is handled by unioning the previous holdings with the current
-universe at every rebalance: an exited name's target weight is implicitly
-0, so it's force-liquidated and that trade's cost/turnover IS counted --
-proposal §5 pothole P6, not left as an unmodeled gap.
+A held name that leaves the universe is sold at the next rebalance, with its cost counted.
 """
 
 import numpy as np
@@ -19,17 +10,45 @@ import pandas as pd
 
 from src.portfolio import universe as universe_mod
 
-ONE_WAY_COST_DEFAULT = 0.0003  # 0.03% B3 fee floor, one-way (proposal §5/§6 fix)
+ONE_WAY_COST_DEFAULT = 0.0003  # 0.03%, B3's fee floor
 
 
 def equal_weight_fn(date, universe: set, state: dict) -> dict:
-    """Reference/baseline strategy (proposal Phase 2a): equal-weight the
-    current liquid universe every rebalance, ignoring state entirely."""
+    """Baseline: equal-weight the current universe at every rebalance."""
     n = len(universe)
     if n == 0:
         return {}
     w = 1.0 / n
     return {ticker: w for ticker in universe}
+
+
+def make_alpha_weighted_fn(preds_by_date: dict, top_frac: float = 0.5, hold_frac: float | None = None,
+                            exposure_by_date: dict | None = None):
+    """Equal-weight the top `top_frac` by predicted alpha, keeping a held name while it stays in
+    the looser `hold_frac` cut. That no-trade band avoids churn from ranking noise at the
+    cutoff; None = no band. Equal-weights the universe on dates without a prediction.
+
+    `exposure_by_date`: {date: equity cap} from contrarian.equity_exposure(). Scales the weights
+    and leaves the rest in cash; None = always 100% equity."""
+    hold_frac = top_frac if hold_frac is None else hold_frac
+    def weights_fn(date, uni, state):
+        preds = preds_by_date.get(date, {})
+        # ticker breaks ties: trees often predict equal values, and `uni` is a set, whose order
+        # changes in every process
+        ranked = sorted((t for t in uni if t in preds), key=lambda t: (-preds[t], t))
+        if not ranked:
+            n = len(uni)
+            return {t: 1.0 / n for t in uni} if n else {}
+        n_buy = max(1, int(len(ranked) * top_frac))
+        n_hold = max(n_buy, int(len(ranked) * hold_frac))
+        buy_set = set(ranked[:n_buy])
+        hold_set = set(ranked[:n_hold])
+        currently_held = set(state.get("prev_weights", {}))
+        chosen = buy_set | (currently_held & hold_set)
+        exposure = exposure_by_date.get(date, 1.0) if exposure_by_date else 1.0
+        w = exposure / len(chosen)
+        return {t: w for t in chosen}
+    return weights_fn
 
 
 def _snap(date: pd.Timestamp, index: pd.DatetimeIndex) -> pd.Timestamp:
@@ -46,24 +65,17 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
                   weights_fn, one_way_cost: float = ONE_WAY_COST_DEFAULT,
                   initial_value: float = 1.0) -> tuple:
     """
-    prices: long DataFrame[ticker, trade_date, adj_close] -- extra tickers
-        beyond what `membership`/`weights_fn` ever select are simply unused.
-    cdi: DataFrame[trade_date, cdi] -- market-wide, one row per date, %/day
-        (manifest.COLUMN_UNITS convention).
+    prices: long DataFrame[ticker, trade_date, adj_close].
+    cdi: DataFrame[trade_date, cdi], %/day.
     membership: point-in-time universe table (universe.liquid_universe()).
-    weights_fn(date, universe: set[str], state: dict) -> dict[ticker, weight]
-        Weights need not sum to 1 -- the residual (1 - sum) is cash. `state`
-        carries {"date", "port_value", "prev_weights"} (last period's
-        realized, drifted weights) for strategies that need it -- e.g. a
-        no-op/no-trade test strategy, or a later optimizer's w_{t-1}.
-    Returns (equity_curve: Series indexed by trade_date, rebalance_log: DataFrame).
-    Rebalance-log `turnover` = sum(|Δw_i|) over equities only (cash excluded,
-    matching "the B3 fee applies to equity trades, not moving into cash") --
-    a full one-way book replacement reads as turnover=2 (100% sold + 100%
-    bought), the convention metrics.turnover_stats expects.
+    weights_fn(date, universe, state) -> {ticker: weight}. Whatever is missing to 1 is cash.
+        `state` has "date", "port_value" and "prev_weights" (current weights, after drift).
+
+    Returns (equity_curve indexed by trade_date, rebalance_log). The log's `turnover` is
+    sum(|Δw_i|) over equities, so replacing the whole book reads as 2. Moving cash is free.
     """
     price_wide = prices.pivot(index="trade_date", columns="ticker", values="adj_close")
-    price_wide = price_wide.ffill()  # forward-only: never leaks a future price into a gap
+    price_wide = price_wide.ffill()  # forward-only, no lookahead
     all_dates = price_wide.index
 
     cdi_rate = cdi.set_index("trade_date")["cdi"].reindex(all_dates).ffill() / 100
@@ -94,8 +106,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
         raw_new_w = weights_fn(t, current_universe, {
             "date": t, "port_value": port_value, "prev_weights": prev_w,
         })
-        # drop anything weights_fn wanted but has no valid price at t -- its
-        # capital correctly falls through to cash below, not silently lost.
+        # a name with no valid price at t is dropped and its capital stays in cash
         new_w = {
             tkr: w for tkr, w in raw_new_w.items()
             if w and tkr in price_t.index and pd.notna(price_t[tkr]) and price_t[tkr] > 0
@@ -114,7 +125,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
             "date": t, "turnover": turnover, "cost": cost,
             "n_holdings": len(new_shares), "cash_weight": 1 - sum(new_w.values()),
             "port_value_pre_cost": port_value,
-            "weights": dict(new_w),  # ticker -> target weight at this rebalance (cash = 1 - sum)
+            "weights": dict(new_w),
         })
 
         next_t = reb_dates[k + 1] if k + 1 < len(reb_dates) else all_dates[-1]
@@ -131,9 +142,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
         cash_factor = np.exp(cum_log_cdi.loc[period_dates] - cum_log_cdi.loc[t])
         total_path = equity_path + cash_after * cash_factor
         curve.update(total_path.to_dict())
-        # (period boundaries overlap by one day with the next iteration's `t`
-        # -- both compute the identical mark-to-market value at that instant,
-        # so the overwrite in `curve` is a no-op, not a discontinuity)
+        # periods overlap by one day, with the same value on both sides
 
         prev_shares = new_shares
         prev_cash = cash_after * np.exp(cum_log_cdi.loc[next_t] - cum_log_cdi.loc[t])
@@ -144,8 +153,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
 
 
 def buy_and_hold_curve(prices: pd.Series, initial_value: float = 1.0) -> pd.Series:
-    """`prices` is a single-asset adj_close series indexed by trade_date.
-    Trivial buy-and-hold from its first available date -- no rebalancing, no cost."""
+    """Buy one asset (adj_close by trade_date) on its first date and hold it."""
     prices = prices.dropna()
     return initial_value * prices / prices.iloc[0]
 

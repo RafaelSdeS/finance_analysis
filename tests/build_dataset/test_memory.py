@@ -27,15 +27,15 @@ from src.build_dataset.loaders import load_fundamentals, load_prices  # noqa: E4
 # BUDGET
 # =============================================================================
 
-def test_budget_leaves_a_reserve_for_the_rest_of_the_machine() -> None:
-    """The whole requirement is "don't assume the build owns the machine" —
-    the budget must be strictly less than what's free, by the reserve."""
-    os.environ.pop(memory.ENV_BUDGET, None)
-    os.environ[memory.ENV_RESERVE] = "3"
-    try:
-        assert memory.budget_gb() <= memory.available_gb() - 3 or memory.budget_gb() == 1.5
-    finally:
-        del os.environ[memory.ENV_RESERVE]
+def test_budget_leaves_a_reserve_for_the_rest_of_the_machine(monkeypatch) -> None:
+    """The budget is what's free minus the reserve, with a 1.5 GB floor. Free memory is
+    pinned: reading the live value twice made this test flaky."""
+    monkeypatch.delenv(memory.ENV_BUDGET, raising=False)
+    monkeypatch.setenv(memory.ENV_RESERVE, "3")
+    monkeypatch.setattr(memory, "available_gb", lambda: 10.0)
+    assert memory.budget_gb() == 7.0
+    monkeypatch.setattr(memory, "available_gb", lambda: 2.0)
+    assert memory.budget_gb() == 1.5
 
 
 def test_budget_and_reserve_are_overridable() -> None:

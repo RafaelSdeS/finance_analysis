@@ -10,7 +10,7 @@ Run: python tests/portfolio/test_features.py
 import sys
 from pathlib import Path
 
-import pandas as pd
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -39,7 +39,7 @@ def main():
     print_check("no column overlaps the live manifest.LOOKAHEAD_TAINTED_COLS", bool(no_taint_ok))
     passed, failed = passed + no_taint_ok, failed + (not no_taint_ok)
 
-    real_cols = set(pd.read_parquet(OUTPUT_PATH).columns)
+    real_cols = set(pq.read_schema(OUTPUT_PATH).names)
     missing = set(with_sector) - real_cols
     exists_ok = not missing
     print_check("every listed column actually exists in ml_dataset.parquet", bool(exists_ok),

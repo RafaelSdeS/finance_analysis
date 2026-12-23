@@ -1,12 +1,4 @@
-"""cvm/sectors.py — sector classification from CVM's own CAD registry
-(SETOR_ATIV field), replacing BolsAI's /companies/sectors endpoint.
-
-Separate small fetch from cvm/delistings.py's build_delist_events() rather than
-plumbing SETOR_ATIV through that function's narrower return shape -- CAD is one
-lightweight static CSV (not a per-year zip), so a second GET here is cheap and
-keeps each module's job single-purpose (delistings.py: cancellation reason for
-terminal_events.py; this module: sector taxonomy).
-"""
+"""cvm/sectors.py — sector per company, from CVM's register (SETOR_ATIV)."""
 
 import io
 import logging
@@ -24,10 +16,7 @@ SECTORS_PATH = config.COMPANY_DIR / "sectors.parquet"
 
 
 def _fetch_cad_sectors() -> pd.DataFrame:
-    """cnpj -> sector, sit. One row per company: same "prefer ATIVO, else
-    latest DT_CANCEL" dedup as delistings.py's build_delist_events(), for the
-    same reason -- cad_cia_aberta.csv carries one row per registration episode,
-    not one per company."""
+    """cnpj -> sector, sit; one row per company, chosen as in delistings.build_delist_events()."""
     text = http.fetch_csv_url(CAD_URL)
     if text is None:
         raise RuntimeError(f"failed to fetch CVM company registry from {CAD_URL}")

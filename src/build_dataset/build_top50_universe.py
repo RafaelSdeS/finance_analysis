@@ -1,11 +1,9 @@
 """
 build_top50_universe.py — point-in-time top-50-by-volume universe filter.
 
-Construction per TOP50_UNIVERSE_VALIDATION.md §1: at each quarterly rebalance
-date, rank tickers by *trailing* 252-trading-day traded_amount (only data up
-to and including that date), take the top 50, lock membership until the next
-rebalance. Union across all rebalance periods recovers delisted names without
-letting any single day's membership see future volume.
+At each quarterly rebalance, rank tickers by traded_amount over the trailing 252 trading days (up
+to that date only) and lock the top 50 until the next one. Delisted names stay in for the periods
+they qualified, and no date sees future volume.
 
 Run: python -m src.build_dataset.build_top50_universe
        python -m src.build_dataset.build_top50_universe --top-n 150 --membership-only
@@ -60,13 +58,8 @@ def build_top50_membership(df: pd.DataFrame, top_n=TOP_N, trailing_days=TRAILING
 
 
 def filter_to_top50_universe(df: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFrame:
-    """Restrict df to rows whose (ticker, trade_date) falls in a period the
-    ticker qualified for. All original columns preserved, no row mutation.
-
-    ponytail: merge_asof only against the (ticker, trade_date) key columns,
-    not the full ~165-column df — tagging the whole wide frame doubled peak
-    memory (df + tagged copy) and OOM-killed this step on a 1.3M-row dataset.
-    """
+    """Rows of df whose (ticker, trade_date) falls in a period the ticker qualified for. Matches on
+    the key columns only: tagging the whole ~165-column frame doubles peak memory."""
     key = df[["ticker", "trade_date"]].sort_values("trade_date").reset_index()
     periods = membership[["period_id", "start"]].drop_duplicates().sort_values("start")
     tagged = pd.merge_asof(key, periods, left_on="trade_date", right_on="start", direction="backward")
@@ -77,14 +70,9 @@ def filter_to_top50_universe(df: pd.DataFrame, membership: pd.DataFrame) -> pd.D
 
 
 def zero_fill_missing_fundamentals(df: pd.DataFrame) -> pd.DataFrame:
-    """ponytail: zero-fill fundamental columns where has_fundamentals=0. Deliberate choice:
-    when a ticker hasn't reported yet, its fundamentals are unknown (not zero earnings).
-    Replace NaN with 0 to signal this to the agent explicitly — the has_fundamentals
-    flag provides context ("coverage started here"). Alternative: drop rows/tickers
-    lacking coverage (simpler but introduces survivorship bias, defeats the point of
-    keeping delisted names). This preserves the full time series while making it clear
-    to the agent: zero fundamentals + has_fundamentals=0 means "not yet reported",
-    not "confirmed zero earnings". In-place mutation to avoid OOM."""
+    """ponytail: zero-fill fundamentals where has_fundamentals=0. The pair means "not reported yet",
+    not "zero earnings". Dropping those rows would bring back survivorship bias. In place, to save
+    memory."""
     fundamental_cols = [
         'pl', 'pvp', 'ev_ebitda', 'ev_ebit', 'p_ebitda', 'p_ebit', 'p_sr',
         'lpa', 'vpa', 'gross_margin', 'net_margin', 'ebitda_margin', 'ebit_margin',
@@ -100,10 +88,6 @@ def zero_fill_missing_fundamentals(df: pd.DataFrame) -> pd.DataFrame:
         'cagr_revenue_5y_final', 'payout_ratio', 'dividend_coverage_ratio',
         'revenue_per_earning', 'revenue_vs_earnings_growth_delta',
         'peg_ratio', 'pvp_to_roe_ratio', 'earnings_yield', 'earnings_yield_vs_selic',
-        # Sibling fundamental-derived columns missed by the original list --
-        # left NaN on has_fundamentals==0 rows while e.g. 'roe' above got
-        # zero-filled for the same rows, an inconsistent missing-data signal
-        # (docs/TOP50_UNIVERSE_ML_READINESS_AUDIT.md §1.3).
         'market_cap', 'filing_lag_days', 'days_since_fundamental',
         'pl_zscore_sector', 'pvp_zscore_sector', 'roe_zscore_sector', 'debt_equity_zscore_sector',
         'pl_percentile_5y',

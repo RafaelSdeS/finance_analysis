@@ -66,6 +66,7 @@ def check_ohlc_consistency(df):
     """
     findings = []
     tol = 1e-9
+    df = df[["ticker", "trade_date", "open", "high", "low", "close"]]  # sorting the wide frame copies every column
 
     for t, g in df.sort_values("trade_date").groupby("ticker"):
         for col in ["open", "close"]:
@@ -113,7 +114,7 @@ def check_trading_calendar_gaps(df, max_gap_days=90):
     """
     findings = []
 
-    for t, g in df.sort_values("trade_date").groupby("ticker"):
+    for t, g in df[["ticker", "trade_date"]].sort_values("trade_date").groupby("ticker"):
         dates = g["trade_date"].sort_values().values
         if len(dates) < 2:
             continue
@@ -244,8 +245,10 @@ def run_one(file_path, args) -> bool:
     # LOAD AND BUILD UNIVERSE
     # -------------------------------------------------------------------------
 
-    df = pd.read_parquet(file_path)
-    universe, sub = build_universe(df, top_n=args.top_n)
+    # rank on 3 columns, then load every column for the ranked tickers only
+    df = pd.read_parquet(file_path, columns=["ticker", "trade_date", "traded_amount"])
+    universe, _ = build_universe(df, top_n=args.top_n)
+    sub = pd.read_parquet(file_path, filters=[("ticker", "in", sorted(universe))])
 
     print(f"\nFile      : {file_path}")
     print(f"Total rows: {len(df):,}")
@@ -313,7 +316,7 @@ def run_one(file_path, args) -> bool:
         print_separator()
         return False
 
-    # --strict is not passed by run_all.py or ci.yml (see test_final_dataset.py's
+    # --strict is not passed by test_data_scripts.py (see test_final_dataset.py's
     # matching note) -- stays informational until someone deliberately wires it in.
     if args.strict and (len(stale) or len(outliers)):
         print("\n" + "=" * 80)

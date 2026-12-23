@@ -17,12 +17,14 @@ from pathlib import Path
 from unittest import mock
 
 import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config, validate
 from src.data_collection.br import collectors
 from src.data_collection.ratios import FUND_FULL_COLS
+from src.data_collection.storage import is_complete
 
 
 def _write(path, cols, ticker, drop=None):
@@ -127,8 +129,7 @@ def test_missing_file_ignores_stale_checkpoint():
     """A checkpoint entry must not be trusted once its parquet is gone -- otherwise
     collect_prices would fetch only a narrow incremental window from the stale
     last_date instead of rebuilding full history, silently truncating the ticker
-    (e.g. after a corrupted file is manually reverted, see backfill_known_gaps.py,
-    but its checkpoint entry survives)."""
+    (e.g. after a corrupted file is deleted by hand)."""
     with tempfile.TemporaryDirectory() as tmp:
         prices_dir = Path(tmp) / "prices"
         prices_dir.mkdir()
@@ -157,8 +158,16 @@ def test_missing_file_ignores_stale_checkpoint():
     print("OK: a stale checkpoint entry for a missing file doesn't truncate the refetch")
 
 
+def test_is_complete(tmp_path):
+    path, required = tmp_path / "T.parquet", ["ticker", "close"]
+    assert not is_complete(path, required)  # no file
+    pd.DataFrame({"ticker": ["T"], "close": [1.0], "extra": ["X"]}).to_parquet(path)
+    assert is_complete(path, required)  # extra columns are fine
+    pd.DataFrame({"ticker": ["T"]}).to_parquet(path)
+    assert not is_complete(path, required)
+    path.write_bytes(b"not a parquet file")
+    assert not is_complete(path, required)
+
+
 if __name__ == "__main__":
-    test_skip_existing()
-    test_incomplete_file_is_recollected_not_skipped()
-    test_skip_list_reprobes_instead_of_excluding_forever()
-    test_missing_file_ignores_stale_checkpoint()
+    raise SystemExit(pytest.main([__file__]))

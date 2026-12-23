@@ -85,7 +85,7 @@ def check_outliers_zscore(df, feature_cols, threshold=8.0, date_col="date"):
     """Robust (median/MAD) z-score outlier flagging.
 
     Two regimes, chosen per-column to avoid two confirmed false-positive
-    sources (2026-07-14 anomaly investigation — see ANOMALY_INVESTIGATION.md):
+    sources:
 
     - _TREND_LEVEL_COLS: compared within (ticker, year) rather than the
       ticker's whole history — see docstring above the constant.
@@ -179,7 +179,7 @@ def validate(df):
     # Valuation staleness regression guard: P/L must be re-anchored to the
     # daily close (recompute_valuation_daily), not frozen at the filing price.
     #
-    # Root-caused 2026-08-21 (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md): every
+    # Root-caused 2026-08-21 (docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md): every
     # sampled "frozen" group is a stock with zero-volume days for the whole
     # quarter (e.g. AFLT3, AHEB3) -- close itself never moves on a day with
     # no trade, so pl correctly stays flat too. Restrict to days the stock
@@ -248,7 +248,7 @@ def validate(df):
     # Prefix-shaped NaN rule: fundamentals forward-filled via merge_asof backward.
     # Flag SUSPICIOUS interior holes (all major columns NaN), but allow partial reporting.
     #
-    # Root-caused 2026-08-21 (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md): a hole
+    # Root-caused 2026-08-21 (docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md): a hole
     # across all three columns is NOT itself suspicious -- it's the normal
     # shape of a legitimately dropped quarter (quality_filters's >180-day
     # filing-lag filter), which always takes out equity/net_income/
@@ -327,7 +327,7 @@ def validate(df):
         if "cagr_revenue_5y_final" in df.columns:
             # Threshold accepted lower than cagr_earnings's 0.8 (docs/
             # DATA_LAYER_CORRECTNESS_PLAN.md's CVM migration, closed out in
-            # docs/DATA_LAYER_FOLLOWUP_FINDINGS.md 2026-08-21): CVM never
+            # docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md 2026-08-21): CVM never
             # computes CAGR itself (cvm/ratios.py always emits NaN for it),
             # so Stage 2's n_quarters_available<20 backfill is the only
             # source now -- a real, permanent coverage ceiling from that
@@ -495,8 +495,7 @@ def main():
     print_header("FINAL DATASET INSPECTION")
 
     if not file_path.exists():
-        print(f"\nERROR: arquivo não encontrado:\n{file_path}")
-        return
+        sys.exit(f"\nERROR: arquivo não encontrado:\n{file_path}")
 
     # -------------------------------------------------------------------------
     # LOAD
@@ -726,7 +725,7 @@ def main():
     # informational because legitimate extremes (circuit breakers, penny-stock
     # moves) land there alongside real data errors — triage before enabling.
     # Owner: whoever next reviews the anomaly report's false-positive rate.
-    # --strict is not passed by run_all.py or ci.yml, so today this stays
+    # --strict is not passed by test_data_scripts.py, so today this stays
     # informational forever unless someone deliberately wires it in.
     if args.strict and (len(stale) or len(outliers)):
         print(f"\nSTRICT MODE FAILED: {len(stale)} stale-price rows, "

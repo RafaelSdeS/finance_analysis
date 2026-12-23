@@ -1,24 +1,9 @@
 """
-collectors.py — one function per data source.
-
-Each collector: fetch (resilient, resumable) → validate → idempotent save
-(append + dedup) → checkpoint. No abstract base class: the four sources have
-genuinely different fetch logic and share nothing worth abstracting.
-
-collect_macro moved to br/macro.py (BCB SGS, free/keyless — the odd one out
-in a module whose every other function needs a paid BolsAI key).
-
-Sources:
-  - collect_prices            BolsAI daily OHLCV, date-window paginated
-  - collect_fundamentals      BolsAI quarterly, single call
-  - collect_company_info      BolsAI metadata, fuzzy search
-  - collect_dividends         BolsAI dividend/JCP payment history
-  - collect_corporate_events  BolsAI splits/reverse-splits, market-wide, year-chunked
-  - collect_sectors           BolsAI sector reference table, single call, no history
+collectors.py — BolsAI collectors (paid API): prices, fundamentals, company info, dividends.
+Each one fetches, validates, saves idempotently and checkpoints.
 """
 
 import logging
-import re
 from datetime import datetime
 from time import sleep
 
@@ -64,30 +49,6 @@ def get_all_tickers_raw() -> list[str]:
         c.close()
 
 
-# "11"-suffix tickers are ambiguous: FII/ETF quotas use it, but so do stock
-# *units* (bundled ON+PN of a real operating company, e.g. ALUP11, KLBN11,
-# BPAC11). A unit is confirmed real — not a fund — when the FCA crosswalk
-# resolves a CNPJ for it, the same test collect_delisted.py's
-# candidate_tickers() already applies. Replaces a hand-maintained allowlist
-# that silently drifted out of date (missed ALUP11/TAEE11/KLBN11/SANB11/...
-# — docs/BR_DATA_RECONSTRUCTION_PLAN.md DEFECT-1b).
-_UNIT = re.compile(r"^[A-Z]{4}11$")
-
-
-def get_all_tickers() -> list[str]:
-    _standard = re.compile(r"^[A-Z0-9]{4}[3-8]$")
-    raw = get_all_tickers_raw()
-    # exclude BDRs (34/35), FIIs/ETFs (11), and non-standard suffixes
-    result = {t for t in raw if _standard.match(t)}
-
-    xwalk_path = config.CVM_DIR / "fca_crosswalk.parquet"
-    if xwalk_path.exists():
-        crosswalk_tickers = set(pd.read_parquet(xwalk_path)["ticker"])
-        result |= {t for t in raw if _UNIT.match(t) and t in crosswalk_tickers}
-
-    return sorted(result)
-
-
 # ---------------------------------------------------------------------------
 # BolsAI prices
 # ---------------------------------------------------------------------------
@@ -101,10 +62,8 @@ def _fetch_price_window(c, ticker, start, end):
 def collect_prices(tickers: list[str], mode: str):
     c = client.make_client(config.BOLSAI_BASE, config.BOLSAI_API_KEY)
     cp = checkpoint.load("prices", mode)
-    # tickers the API has no data for (persistent 500s/404s on dead names, or
-    # empty history): skipped on rerun without burning the retry/backoff budget
-    # again, but re-probed every checkpoint.SKIP_REPROBE_INTERVAL-th run so a
-    # transient outage can't blacklist a live ticker forever.
+    # Tickers the API has no data for are skipped without using up retries, but probed again
+    # periodically so an outage can't blacklist a live one.
     skip = checkpoint.load_skip(cp)
 
     def _mark_skip(ticker):
@@ -117,14 +76,8 @@ def collect_prices(tickers: list[str], mode: str):
                 _mark_skip(ticker)  # advance the counter toward the next re-probe
                 continue
             try:
-                # collect_prices is a one-time backfill (see test_skip_existing.py):
-                # a ticker is either not yet collected (fetch full history below) or
-                # already collected (skipped above) -- there is no incremental path
-                # here, freshness is --mode update's (yfinance) job. Always backfill
-                # from the floor rather than trusting cp[ticker]["last_date"]: a
-                # checkpoint entry can outlive its file (e.g. a corrupted parquet
-                # reverted by hand, see backfill_known_gaps.py), and trusting a
-                # stale last_date there would silently truncate the rebuilt history.
+                # Always from the floor: this is a one-time backfill, and a checkpoint can
+                # outlive its file, in which case its last_date would truncate the history.
                 path = config.PRICES_DIR / f"{ticker}.parquet"
                 if is_complete(path, validate.PRICE_COLS):
                     log.info("prices %s: already collected, skipping", ticker)
@@ -166,8 +119,6 @@ def collect_prices(tickers: list[str], mode: str):
 def collect_fundamentals(tickers: list[str], mode: str):
     c = client.make_client(config.BOLSAI_BASE, config.BOLSAI_API_KEY)
     cp = checkpoint.load("fundamentals", mode)
-    # same negative cache (and same periodic re-probe) as collect_prices: BolsAI
-    # 404s fundamentals for delisted/BDR names.
     skip = checkpoint.load_skip(cp)
 
     def _mark_skip(ticker):
@@ -181,10 +132,7 @@ def collect_fundamentals(tickers: list[str], mode: str):
                 continue
             try:
                 path = config.FUND_DIR / f"{ticker}.parquet"
-                # FUND_FULL_COLS (the full on-disk fundamentals schema), NOT
-                # validate.FUND_COLS -- the latter is deliberately a 9-column
-                # required SUBSET for validation, so gating on it would miss
-                # exactly the drift this check exists to catch (see is_complete).
+                # the full schema, not validate.FUND_COLS, which is only a required subset
                 if is_complete(path, FUND_FULL_COLS):
                     log.info("fundamentals %s: already collected, skipping", ticker)
                     continue
@@ -198,11 +146,7 @@ def collect_fundamentals(tickers: list[str], mode: str):
                 df = pd.DataFrame(hist)
                 df["ticker"] = ticker
 
-                # §1 (DATA_LAYER_CORRECTNESS_PLAN.md): BolsAI's response is in BRL
-                # thousands, same convention as CVM's raw statements. Scale to full
-                # BRL on ingest so this cold path (DATA_SOURCE flipped back to
-                # "bolsai") still obeys the one-currency-unit convention instead of
-                # silently reintroducing the thousands-vs-units split.
+                # BolsAI reports in BRL thousands; everything on disk is in full units.
                 for level_col in ("net_income", "equity", "net_revenue", "total_debt",
                                    "ebitda", "ebit", "net_debt", "cash", "total_assets",
                                    "current_assets", "current_liabilities"):
@@ -234,9 +178,8 @@ COMPANY_FIELDS = ["ticker", "ticker_primary", "corporate_name", "trade_name",
 
 
 def _fetch_all_companies(c, status: str | None = None):
-    """Paginate through all companies once. Returns dict: ticker_primary -> company_info.
-    status=None → ATIVO only (live universe). status="CANCELADA" → delisted/cancelled (1800+ rows).
-    ponytail: called twice (ATIVO, then CANCELADA) to recover survivorship-bias audit trail."""
+    """All companies, as {ticker_primary: info}. status=None lists the active ones,
+    "CANCELADA" the delisted ones."""
     all_companies = {}
     offset = 0
     params = {"offset": offset, "limit": 500}
@@ -271,12 +214,12 @@ def collect_company_info(tickers: list[str], mode: str):
         existing = set(pd.read_parquet(path)["ticker"].dropna().unique())
         done.update(existing)
     try:
-        # Fetch all companies: ATIVO (current universe) + CANCELADA (delisted audit trail)
+        # Active companies plus delisted ones
         all_companies = _fetch_all_companies(c, status=None)  # ATIVO
         all_companies.update(_fetch_all_companies(c, status="CANCELADA"))  # + CANCELADA (dict.update dedupes by key)
 
         rows = []
-        # First pass: requested tickers (normal path, unchanged)
+        # First the requested tickers
         for ticker in tickers:
             if ticker in done:
                 log.info("company %s: already collected", ticker)
@@ -291,8 +234,7 @@ def collect_company_info(tickers: list[str], mode: str):
             done.add(ticker)
             checkpoint.save("company_info", mode, {"done": sorted(done)})
 
-        # Second pass: all companies in all_companies not yet persisted (recovers delisted/non-ATIVO)
-        # ponytail: recovers non-active companies from BolsAI registry at zero marginal API cost
+        # Then every other company not saved yet, which costs no extra API calls
         for ticker_primary, co in all_companies.items():
             if ticker_primary in done:
                 continue
@@ -339,9 +281,8 @@ def collect_dividends(tickers: list[str], mode: str):
                     continue
                 df = pd.DataFrame(payments)
                 df["ticker"] = ticker
-                # Announced-but-not-yet-effective dividends have a future ex_date; that's
-                # normal for this endpoint (unlike prices/fundamentals), but validate_dividends'
-                # shared future-date guard would reject the whole batch, so drop just those rows.
+                # Announced dividends can have a future ex_date, which the validator rejects for
+                # the whole batch: drop just those rows.
                 df["ex_date"] = pd.to_datetime(df["ex_date"])
                 future = df["ex_date"] > pd.Timestamp.now() + pd.Timedelta(days=2)
                 if future.any():
@@ -359,10 +300,3 @@ def collect_dividends(tickers: list[str], mode: str):
                 sleep(config.RATE_LIMIT_SLEEP)
     finally:
         c.close()
-
-
-# Deleted 2026-08-19: collect_corporate_events() and collect_sectors(). Both had
-# zero call sites -- pipeline.run()'s stage list has pointed at the free
-# replacements (yf.dividends.collect_splits_yf, cvm.sectors.build_sectors) since
-# the BolsAI exit, so these were the only BolsAI collectors with no way to reach
-# them even by flipping a DATA_SOURCE entry. Recoverable from git history.

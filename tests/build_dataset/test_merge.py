@@ -256,7 +256,7 @@ def test_merge_rescales_price_linear_ratios_on_close_price_swap() -> None:
     fundamentals_available_date without rescaling them the same way strands
     them on the old price basis -- confirmed as the dominant driver of
     AZUL3/ADMF3/RVEE3/CELP6's market_cap/shares==close test failures
-    (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md, 2026-08-22): AZUL3's ratio was a
+    (docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md, 2026-08-22): AZUL3's ratio was a
     PERFECT constant across its whole history, the signature of a stale
     price anchor, not noise."""
     ref_date = pd.Timestamp("2026-03-31")

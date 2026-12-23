@@ -11,12 +11,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.portfolio.labels import forward_excess_return  # noqa: E402
-from tests.test_utils import print_check, print_header, print_section_end  # noqa: E402
 
 H = 3
 
@@ -34,9 +34,7 @@ def _panel():
     return df
 
 
-def main():
-    print_header("test_labels")
-    passed = failed = 0
+def test_labels():
 
     df = _panel()
     label = forward_excess_return(df, horizon_td=H)
@@ -51,16 +49,15 @@ def main():
         expected = expected_fwd_ret - expected_fwd_cdi
         if i == 2:  # masked by adj_close_precision_degraded
             ok = pd.isna(label.iloc[i])
-            print_check(f"row {i} masked (precision_degraded=1)", ok)
+            assert ok, f"row {i} masked (precision_degraded=1)"
         else:
             ok = np.isclose(label.iloc[i], expected, atol=1e-10)
-            print_check(f"row {i} matches hand-computed label", ok,
-                        f"got {label.iloc[i]:.8f}, expected {expected:.8f}")
-        passed, failed = passed + ok, failed + (not ok)
+            assert ok, (
+                f"row {i} matches hand-computed label"
+                f" -- got {label.iloc[i]:.8f}, expected {expected:.8f}")
 
     trailing_ok = label.iloc[-H:].isna().all()
-    print_check(f"last {H} rows are NaN (no forward window, never imputed)", bool(trailing_ok))
-    passed, failed = passed + trailing_ok, failed + (not trailing_ok)
+    assert trailing_ok, f"last {H} rows are NaN (no forward window, never imputed)"
 
     # Row order independence: shuffle the input, confirm output realigns correctly.
     shuffled = df.sample(frac=1, random_state=0)
@@ -69,8 +66,7 @@ def main():
         shuffled_label.reindex(df.index).to_numpy(dtype=float),
         label.to_numpy(dtype=float), equal_nan=True,
     )
-    print_check("output aligns to input index regardless of input row order", bool(realign_ok))
-    passed, failed = passed + realign_ok, failed + (not realign_ok)
+    assert realign_ok, "output aligns to input index regardless of input row order"
 
     # Non-positive adj_close at the base row must not divide-by-zero into a
     # bogus finite label -- it should come back NaN.
@@ -78,12 +74,8 @@ def main():
     df2.loc[0, "adj_close"] = 0.0
     label2 = forward_excess_return(df2, horizon_td=H)
     nonpositive_ok = pd.isna(label2.iloc[0])
-    print_check("non-positive adj_close at the base row -> NaN label", bool(nonpositive_ok))
-    passed, failed = passed + nonpositive_ok, failed + (not nonpositive_ok)
-
-    print_section_end(passed, failed)
-    return failed == 0
+    assert nonpositive_ok, "non-positive adj_close at the base row -> NaN label"
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    raise SystemExit(pytest.main([__file__]))

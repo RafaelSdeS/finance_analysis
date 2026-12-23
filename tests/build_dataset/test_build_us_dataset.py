@@ -223,31 +223,8 @@ def test_compute_valuation_daily_us_zero_denominator_is_nan_not_inf() -> None:
 # UNIVERSE GATE
 # =============================================================================
 
-def test_build_universe_gate_thresholds() -> None:
-    n = 300
-    dates = pd.bdate_range("2020-01-01", periods=n)
-    prices = pd.concat([
-        # Qualifies: long history, liquid, real price.
-        pd.DataFrame({"ticker": "GOOD", "trade_date": dates, "close": 50.0, "volume": 1_000_000}),
-        # Fails dollar-volume floor: liquid enough in row count but a penny stock.
-        pd.DataFrame({"ticker": "PENNY", "trade_date": dates, "close": 0.05, "volume": 1_000_000}),
-        # Fails min-rows: too little history.
-        pd.DataFrame({"ticker": "SHORT", "trade_date": dates[:10], "close": 50.0, "volume": 1_000_000}),
-    ], ignore_index=True)
-
-    gate = us.build_universe_gate(prices, min_rows=250, min_median_close=1.0,
-                                   min_median_dollar_volume=1_000_000)
-
-    assert gate == {"GOOD"}
-
-
-def test_build_universe_gate_from_files_matches_in_memory_gate(tmp_path) -> None:
-    """The per-file-scan gate (build_us_dataset.py's fix for §8.0 Failure 1 --
-    load_prices() OOMs on the full 9,593-ticker universe before the in-memory
-    gate ever runs) must decide exactly the same qualifying set as
-    build_universe_gate on the same data, just without ever holding it all in
-    memory at once. Same 3 fixtures as test_build_universe_gate_thresholds,
-    written to real per-ticker parquet files this time."""
+def test_build_universe_gate_from_files_thresholds(tmp_path) -> None:
+    """GOOD qualifies; PENNY fails the price/dollar-volume floors; SHORT fails min_rows."""
     n = 300
     dates = pd.bdate_range("2020-01-01", periods=n)
     fixtures = {

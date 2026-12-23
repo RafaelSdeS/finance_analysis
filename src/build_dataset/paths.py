@@ -1,11 +1,6 @@
 """
-paths.py — shared filesystem paths for the dataset build.
-
-RAW-side paths are owned by data_collection/config.py (Stage 1 decides where
-collected data lives) and re-exported here so Stage-2 submodules (loaders,
-repair, merge, quality_filters, manifest, ...) keep a single import to reach
-for. This module defines only its own PROCESSED-side outputs -- the one thing
-genuinely specific to the dataset build.
+paths.py — paths for the dataset build. Raw paths belong to data_collection/config.py and are
+re-exported here.
 """
 
 from pathlib import Path
@@ -17,7 +12,7 @@ from src.data_collection.config import (
     MACRO_DIR,
     DIVIDENDS_DIR,
     CORP_EVENTS_PATH as CORPORATE_EVENTS_PATH,
-    BR_RAW_DIR,
+    CONTINUITY_PATH,
     US_PRICES_DIR, US_FUNDAMENTALS_DIR, US_DIVIDENDS_DIR, US_MACRO_DIR,
     US_COMPANY_INFO_PATH,
 )
@@ -39,10 +34,6 @@ __all__ = [
 ]
 
 ROOT = Path(__file__).resolve().parents[2]
-
-# Hand-maintained (ticker renames/mergers); no producer in data_collection to
-# import from, so this one stays a locally-built path, just off the shared root.
-CONTINUITY_PATH = BR_RAW_DIR / "reference/ticker_continuity.json"
 
 # --- This module's own concern: build output ---
 OUTPUT_PATH = ROOT / "data/processed/ml_dataset.parquet"

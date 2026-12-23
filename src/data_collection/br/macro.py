@@ -1,9 +1,5 @@
 """
-br/macro.py — BCB SGS collector (SELIC/CDI/IPCA), keyless.
-
-Split out of collectors.py (docs/DATA_LAYER_ORGANIZATION_PLAN.md §O3): the
-only free, keyless, live-in-every-mode collector in a module whose docstring
-and every other function assume a paid BolsAI key.
+br/macro.py — BCB SGS collector (SELIC/CDI/IPCA), free and keyless.
 """
 
 import logging
@@ -26,9 +22,7 @@ def collect_macro(mode: str):
     try:
         for name, sid in config.BCB_SERIES.items():
             path = config.MACRO_DIR / f"{name}.parquet"
-            # Checkpoint only trusted if the file it describes still exists -- same
-            # wiped-file/stale-checkpoint bug yf/_common.py's _seed_last_date guards
-            # against (its docstring has the full incident writeup).
+            # Trust the checkpoint only if its file still exists (see yf/_common._seed_last_date)
             start = cp.get(name, {}).get("last_date") if path.exists() else None
             start = (pd.to_datetime(start) + pd.Timedelta(days=1)).strftime("%Y-%m-%d") \
                 if start else config.START_DATE
@@ -50,9 +44,7 @@ def collect_macro(mode: str):
                     if ex.response.status_code == 404:
                         continue
                     raise
-                # BCB returns a bare object (not a list) when the range has exactly
-                # one data point — normalize before extending, or dict iteration
-                # silently corrupts rows with its keys instead of the record.
+                # BCB returns a bare object, not a list, when there is a single data point
                 if isinstance(d, dict):
                     d = [d]
                 rows += d or []

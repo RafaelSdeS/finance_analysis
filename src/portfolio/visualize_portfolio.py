@@ -1,15 +1,9 @@
 """
-visualize_portfolio.py -- interactive dashboard for the Phase 1 winning
-candidate (the no-trade-band alpha sort from run_alpha_diagnostic.py):
-equity curve vs baselines, drawdown, position weights over time (incl.
-cash), and turnover per rebalance. For eyeballing what the strategy is
-actually doing, not just its scoreboard numbers.
+visualize_portfolio.py -- interactive dashboard of the alpha-sort strategy: equity curve vs.
+baselines, drawdown, weights over time and turnover.
 
-build_dashboard()/save_dashboard() are called automatically at the end of
-`run_alpha_diagnostic.py` -- every training run saves its own timestamped
-dashboard for free. This file's own `main()` is only for re-plotting with
-different --top-holdings/--top-frac/--hold-frac without paying for a fresh
-walk-forward retrain.
+run_alpha_diagnostic.py saves one automatically. Run this directly to redraw with other
+parameters.
 
 Run: python -m src.portfolio.visualize_portfolio [--top-n 50] [--horizon-td 252]
     [--top-frac 0.6] [--hold-frac 0.75] [--top-holdings 15]
@@ -23,20 +17,15 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from src.build_dataset.paths import OUTPUT_PATH, PRICES_DIR
-from src.build_dataset.terminal_events import load_terminal_events
-from src.portfolio import alpha, universe
-from src.portfolio.backtest import buy_and_hold_curve, cdi_curve, equal_weight_fn, run_backtest
-from src.portfolio.features import feature_columns
-from src.portfolio.labels import forward_excess_return
+from src.portfolio import alpha
+from src.portfolio.backtest import equal_weight_fn, make_alpha_weighted_fn, run_backtest
+from src.portfolio.panel import load_panel, reference_curves
 
 REPORT_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "reports"
 
 
 def positions_over_time(log: pd.DataFrame, top_n: int = 15) -> pd.DataFrame:
-    """Wide DataFrame (rebalance date x ticker) of target weights, collapsed
-    to the top_n tickers by average weight + an 'Other' bucket + 'Cash'
-    (the residual run_backtest already tracks as cash_weight)."""
+    """Target weights (rebalance date x ticker): the top_n by average weight, 'Other' and 'Cash'."""
     wide = pd.DataFrame(log["weights"].tolist(), index=log["date"]).fillna(0.0)
     top = wide.mean().sort_values(ascending=False).head(top_n).index.tolist()
     out = wide[top].copy()
@@ -97,29 +86,13 @@ def save_dashboard(fig: go.Figure, tag: str = "") -> Path:
 
 def main(top_n: int = 50, horizon_td: int = 252, top_frac: float = 0.6,
          hold_frac: float = 0.75, top_holdings: int = 15):
-    from src.portfolio.run_alpha_diagnostic import make_alpha_weighted_fn
-
-    print("Loading dataset (full feature set)...")
-    base_cols = ["ticker", "trade_date", "adj_close", "traded_amount"]
-    all_cols = sorted(set(base_cols) | set(feature_columns(include_sector=False)))
-    df = pd.read_parquet(OUTPUT_PATH, columns=all_cols)
-
-    print(f"Building point-in-time liquid universe (top_n={top_n})...")
-    membership = universe.liquid_universe(df[["ticker", "trade_date", "traded_amount"]], top_n=top_n)
-    df = universe.restrict_to_universe(df, membership)
-
-    print(f"Building the {horizon_td}-day forward-excess-return label...")
-    df["label"] = forward_excess_return(df, horizon_td=horizon_td, terminal_events=load_terminal_events())
-
-    reb_dates = universe.rebalance_dates(membership)
+    df, membership, reb_dates = load_panel(top_n, horizon_td)
     print(f"Walk-forward training/prediction across {len(reb_dates)} rebalance dates...")
     preds = alpha.walk_forward_predict(df, reb_dates, horizon_td=horizon_td)
     preds_by_date = {d: g.set_index("ticker")["alpha"].to_dict() for d, g in preds.groupby("date")}
     alpha_fn = make_alpha_weighted_fn(preds_by_date, top_frac=top_frac, hold_frac=hold_frac)
 
     prices = df[["ticker", "trade_date", "adj_close"]]
-    # cdi is already a loaded column (feature_columns()'s MACRO group) -- no need to
-    # re-open OUTPUT_PATH for a column already sitting in df.
     cdi = df[["trade_date", "cdi"]].drop_duplicates().sort_values("trade_date")
 
     print("Running alpha-sort and equal-weight baseline...")
@@ -127,9 +100,7 @@ def main(top_n: int = 50, horizon_td: int = 252, top_frac: float = 0.6,
     eq_curve, _ = run_backtest(prices, cdi, membership, equal_weight_fn)
 
     print("Loading BOVA11 / 100% CDI baselines...")
-    bova = pd.read_parquet(PRICES_DIR / "BOVA11.parquet", columns=["trade_date", "adj_close"])
-    bova_curve = buy_and_hold_curve(bova.set_index("trade_date")["adj_close"].reindex(alpha_curve.index).ffill())
-    cdi_only_curve = cdi_curve(cdi[cdi["trade_date"].isin(alpha_curve.index)])
+    bova_curve, cdi_only_curve = reference_curves(alpha_curve.index, cdi)
 
     print("Building dashboard...")
     fig = build_dashboard(alpha_curve, alpha_log, eq_curve, bova_curve, cdi_only_curve,

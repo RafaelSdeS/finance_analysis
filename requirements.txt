@@ -3,16 +3,10 @@ pandas==2.3.3
 plotly==6.3.1
 python-bcb==0.3.3
 numpy==2.2.6
-pyarrow==21.0.0  # every read/to_parquet; pandas does not pull it in
-requests==2.32.5  # imported directly (BCB, CVM, SEC http); was only arriving via yfinance
-lxml==6.0.2  # pd.read_html parser for the SEC 10-Q / Item 6 tiers (sec/tenq.py, selected_financial_data.py)
-pytz==2025.2
-python-dateutil==2.9.0.post0
+pyarrow==23.0.1  # every read/to_parquet; pandas does not pull it in
+requests==2.34.2  # imported directly (BCB, CVM, SEC http); was only arriving via yfinance
+lxml==6.2.1  # pd.read_html parser for the SEC 10-Q / Item 6 tiers (sec/tenq.py, selected_financial_data.py)
 httpx==0.28.1
-certifi==2025.8.3
-charset-normalizer==3.4.3
-idna==3.10
-urllib3==2.5.0
 # Stage 2 preprocessing
 scikit-learn==1.9.0
 joblib==1.5.3
@@ -26,9 +20,9 @@ lightgbm==4.7.0
 # system `dot` binary too (already present here, install via your OS package manager otherwise)
 graphviz==0.21
 # Testing
-pytest==8.3.4
+pytest==9.2.0
 ruff==0.15.20
-coverage==7.6.9  # `python tests/run_all.py --coverage` -- informational src/ coverage report
+coverage==7.6.9  # informational src/ coverage report in CI
 # Notebooks (src/visualizations/*.ipynb) -- kernel + what plotly's fig.show() needs inside one
 ipykernel==7.2.0
 nbformat==5.10.4

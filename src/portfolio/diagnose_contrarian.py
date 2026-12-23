@@ -1,12 +1,6 @@
 """
-diagnose_contrarian.py -- Phase 3 pre-work / validation for contrarian.py's
-smoothed-earnings-yield fix (PORTFOLIO_IMPROVEMENT_PLAN.md Phase 3.1a). No
-alpha training needed here (the overlay is a pure macro/valuation rule,
-independent of stock selection) so this runs in seconds, not minutes --
-compares the raw (trailing point-in-time) and smoothed (multi-year CAPE-
-style) earnings-yield signals side by side, across the crisis windows the
-raw signal got wrong (recession_2015_16 pinned at the floor, near-ATH not
-low enough).
+diagnose_contrarian.py -- raw vs. smoothed earnings-yield signal for the contrarian overlay, across
+the crisis windows. No training, so it runs in seconds.
 
 Run: python -m src.portfolio.diagnose_contrarian [--top-n 50]
 """
@@ -18,14 +12,11 @@ import pandas as pd
 from src.build_dataset.paths import OUTPUT_PATH, PRICES_DIR
 from src.portfolio import contrarian, universe
 from src.portfolio.metrics import CRISIS_WINDOWS
-from src.portfolio.run_alpha_diagnostic import WINDOW_CHOICES, window_bounds
+from src.portfolio.panel import WINDOW_CHOICES, window_bounds
 
 
 def main(top_n: int = 50, window: str = "full"):
-    # No ML training here (the overlay is a pure macro/valuation rule, no
-    # walk-forward model to protect from seeing the future) -- so unlike
-    # run_alpha_diagnostic.py, train/trainval/test all collapse to the same
-    # mechanism, a plain date filter on `df` (plan Phase V.0c).
+    # Nothing is trained here, so every window is just a date filter.
     truncate_end, eval_start = window_bounds(window)
 
     print("Loading dataset (valuation + net_income/market_cap -- no features, no alpha)...")

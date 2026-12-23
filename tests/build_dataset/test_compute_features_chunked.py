@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Integration test for compute_features_chunked's 3-pass batching (build_ml_dataset.py):
+Integration test for compute_features_chunked's 3-pass batching (chunked.py):
 verifies the chunked output matches an unchunked, one-shot run of the same
 pipeline stages (features.py + cross_sectional.py + clean.py).
 
@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.build_dataset.build_ml_dataset import compute_features_chunked
+from src.build_dataset.chunked import compute_features_chunked
 from src.build_dataset.clean import clean_dataset
 from src.build_dataset.cross_sectional import compute_cross_sectional_features
 from src.build_dataset.features import (
@@ -96,6 +96,12 @@ def _synthetic_benchmark(dates):
     })
 
 
+def _run_chunked(dataset, dividends, benchmark, out_path):
+    compute_features_chunked(
+        list(dataset["ticker"].unique()), lambda bt: dataset[dataset["ticker"].isin(bt)].copy(),
+        dividends, benchmark, out_path, chunk_size=2)
+
+
 def test_chunked_matches_unchunked_cross_sectional(tmp_path) -> None:
     """Regression guard for the batching bug: compute_features_chunked splits
     the WITHIN-ticker feature functions into ticker batches, but sector/market
@@ -109,7 +115,7 @@ def test_chunked_matches_unchunked_cross_sectional(tmp_path) -> None:
     benchmark = _synthetic_benchmark(dataset["trade_date"].unique())
 
     out_path = tmp_path / "chunked.parquet"
-    compute_features_chunked(dataset.copy(), dividends, benchmark, out_path, chunk_size=2)
+    _run_chunked(dataset, dividends, benchmark, out_path)
     chunked = pd.read_parquet(out_path)
 
     reference = compute_price_features(dataset.copy())
@@ -154,33 +160,6 @@ def test_chunked_matches_unchunked_cross_sectional(tmp_path) -> None:
         )
 
 
-def test_batch_fn_path_matches_dataset_slicing_path(tmp_path) -> None:
-    """Regression guard for the `tickers`/`batch_fn` params added to fix the
-    real US-scale OOM (docs/US_DATASET_BUILD_PLAN.md §8.0.1 follow-up):
-    build_us_dataset.py now merges per-batch via `batch_fn` instead of
-    slicing a pre-merged `dataset`. The two code paths must produce
-    byte-identical output on the same data -- `batch_fn` here is a trivial
-    dataset-slicer (same logic Pass 1 used before this change), so any
-    divergence would mean the new plumbing itself (not the merge it wraps)
-    broke something."""
-    dataset, dividends = _chunked_pipeline_fixture()
-    benchmark = _synthetic_benchmark(dataset["trade_date"].unique())
-
-    old_path = tmp_path / "old.parquet"
-    compute_features_chunked(dataset.copy(), dividends, benchmark, old_path, chunk_size=2)
-
-    new_path = tmp_path / "new.parquet"
-    tickers = list(dataset["ticker"].unique())
-    compute_features_chunked(
-        None, dividends, benchmark, new_path, chunk_size=2,
-        tickers=tickers, batch_fn=lambda bt: dataset[dataset["ticker"].isin(bt)].copy(),
-    )
-
-    old = pd.read_parquet(old_path).set_index(["ticker", "trade_date"]).sort_index()
-    new = pd.read_parquet(new_path).set_index(["ticker", "trade_date"]).sort_index()
-    pd.testing.assert_frame_equal(old, new)
-
-
 def test_batch_fn_release_actually_frees_captured_state(tmp_path) -> None:
     """Regression guard for a subtle reference-lifetime bug found building
     the fix for a real 3rd US-scale OOM (docs/US_DATASET_BUILD_PLAN.md
@@ -223,10 +202,7 @@ def test_batch_fn_release_actually_frees_captured_state(tmp_path) -> None:
     # `releasable` stays bound HERE for the whole call below, exactly like
     # build_us_dataset.main()'s own batch_fn variable -- that's the entire
     # point of the test.
-    compute_features_chunked(
-        None, dividends, benchmark, out_path, chunk_size=2,
-        tickers=tickers, batch_fn=releasable,
-    )
+    compute_features_chunked(tickers, releasable, dividends, benchmark, out_path, chunk_size=2)
 
     assert ref() is None, (
         "batch_fn.release() should have freed its captured state before/during "
@@ -253,7 +229,7 @@ def test_chunked_pipeline_stays_within_coarse_memory_and_time_ceiling(tmp_path) 
 
     mem_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # KB on Linux
     start = time.monotonic()
-    compute_features_chunked(dataset.copy(), dividends, benchmark, out_path, chunk_size=2)
+    _run_chunked(dataset, dividends, benchmark, out_path)
     elapsed = time.monotonic() - start
     mem_after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 

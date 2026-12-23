@@ -502,8 +502,7 @@ def test_validate_us_fundamentals_warns_on_identity_violations():
 
 
 def test_validate_us_fundamentals_warns_on_period_schema_issues():
-    # docs/US_QUARTERLY_BACKFILL_PLAN.md's period_months/flows_defined schema
-    # -- warn-only visibility, same policy as every other check in this gate.
+    # period_months/flows_defined schema: warn-only visibility, same policy as every other check in this gate.
     bad = pd.DataFrame({
         "end": pd.to_datetime(["2020-03-31", "2020-12-31", "2021-03-31"]),
         "period_months": pd.array([3, 12, None], dtype="Int8"),   # mixes 3 & 12, one missing

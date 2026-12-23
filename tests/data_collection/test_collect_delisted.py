@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -46,7 +47,6 @@ def test_candidate_filter():
     got = candidate_tickers(universe, existing=[], crosswalk_tickers=None)
     assert "SULA11" not in got and "HGLG11" not in got, got
     print("PASS  candidate filter")
-    return True
 
 
 def test_delisting_anchors():
@@ -65,8 +65,8 @@ def test_delisting_anchors():
         else:
             print(f"PASS  {ticker}: last trade {last.date()} (anchor {expected})")
     if skipped == len(DELISTING_ANCHORS):
-        print("note: all anchors skipped — backfill not run yet, filter test still counts")
-    return all_ok
+        pytest.skip("no delisted price files on disk -- run collect_delisted")
+    assert all_ok, "see the FAIL lines above"
 
 
 def test_main_collects_all_tickers_in_one_call():
@@ -86,9 +86,7 @@ def test_main_collects_all_tickers_in_one_call():
     assert tickers == ["AAAA3", "BBBB3", "CCCC3"], tickers
     assert mode == "full_scale"
     print("PASS  main() collects all tickers in a single call")
-    return True
 
 
 if __name__ == "__main__":
-    ok = test_candidate_filter() & test_delisting_anchors() & test_main_collects_all_tickers_in_one_call()
-    sys.exit(0 if ok else 1)
+    raise SystemExit(pytest.main([__file__]))

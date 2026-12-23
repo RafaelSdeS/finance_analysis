@@ -12,7 +12,7 @@ one extra guard specific to this list: these tickers must actually be
 present with a long history, not just internally consistent.
 
 Skips gracefully (prints SKIP, still exits 0) if data/raw/us isn't collected
-yet -- it's gitignored, unlike BR's git-tracked data/raw/.
+yet.
 
 Usage:
     python tests/data_collection/test_us_blue_chip_tickers.py
@@ -39,7 +39,7 @@ RAW = ROOT / "data" / "raw" / "us"
 
 
 def main():
-    if not RAW.exists():
+    if not (RAW / "prices").exists():
         print("SKIP: data/raw/us not collected yet (gitignored, rebuild via src/data_collection/us/pipeline.py)")
         return
 

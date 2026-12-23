@@ -5,7 +5,7 @@ and DEFECT-4 (docs/BR_DATA_RECONSTRUCTION_PLAN.md §2), found auditing the
 2026-08-23 recollection that regressed BR prices from 1,328 to 383 files
 and fundamentals from 612 to 382, with zero test catching either drop.
 
-Needs real data/raw/br/ on disk (git-tracked) -- DATA group, not FAST.
+Needs the real data/raw/br/ on disk; skips without it.
 
 NO_YF_COVERAGE (S2): tickers CVM marks ATIVO but yfinance has never served
 (genuinely delisted under this code, e.g. CIEL3/AZUL4, not renamed -- a
@@ -27,6 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config
 
+pytestmark = pytest.mark.skipif(
+    not config.COMPANY_INFO_PATH.exists(), reason="data/raw/br not on disk")
+
 NO_YF_COVERAGE: set[str] = set()
 
 # S6: hard floors, bumped deliberately after a verified real collection --
@@ -36,7 +39,7 @@ MIN_FUNDAMENTALS_FILES = 550
 MIN_DIVIDENDS_FILES = 300
 
 # S4: a survivor-only panel means the delisted-recovery step (collect_delisted.py
-# / cvm_statements.py) was never run -- see DEFECT-3.
+# / a full_scale run) was never done -- see DEFECT-3.
 MIN_STALE_TICKERS = 700
 STALE_DAYS = 90
 
@@ -52,7 +55,7 @@ def _fundamentals_tickers() -> set[str]:
 def _crosswalk_tickers() -> set[str]:
     path = config.CVM_DIR / "fca_crosswalk.parquet"
     if not path.exists():
-        pytest.skip("no fca_crosswalk.parquet on disk -- run cvm_statements --step crosswalk first")
+        pytest.skip("no fca_crosswalk.parquet on disk -- run br.pipeline --steps company_info first")
     return set(pd.read_parquet(path)["ticker"])
 
 

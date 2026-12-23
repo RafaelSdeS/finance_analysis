@@ -1,7 +1,6 @@
 """
-manifest.py — reproducibility manifest, walk-forward split config, and
-immutable dataset_v{N} snapshots. Written once per build, after the
-parquet itself is on disk.
+manifest.py — reproducibility manifest, split config and immutable dataset_v{N} snapshots.
+Written once per build, after the parquet is on disk.
 """
 
 import json
@@ -18,23 +17,10 @@ import pyarrow.parquet as pq
 
 from .paths import OUTPUT_PATH, ROOT, SCALER_DIR, SPLIT_CONFIG_PATH
 
-# Columns present in the dataset that must be excluded from any model's
-# feature set: merge_company_info() joins TODAY's status onto every
-# historical row of a ticker, so a row from 2012 carries 2026 knowledge of
-# whether the company survived -- feature-level survivorship leakage,
-# confirmed 100% constant per ticker across its full history (2026-07-14
-# audit, test_universe_integrity.py). Recorded here (not just as prose in
-# CLAUDE.md) so any future training/scaling consumer can check this list
-# programmatically instead of re-deriving or forgetting it. `sector` itself
-# (the raw join) is the same kind of static join but carries far less outcome
-# information (see CLAUDE.md) and is deliberately NOT included here.
-#
-# The 6 columns below (cross_sectional.py) are ENGINEERED FROM that same
-# static, current-day `sector` join -- a consumer who dutifully drops raw
-# `status`/`sector` but keeps these numeric features still trains on the
-# taint, just laundered into a z-score/percentile/momentum figure that looks
-# clean (2026-07-24 audit). Recorded here for the same reason `status` is:
-# so the taint travels with the derived columns, not just the input.
+# Columns no model may use as features. `status` is TODAY's value joined onto every historical
+# row, so a 2012 row already knows whether the company survived. The others are derived from
+# `sector`, the same kind of static join, and dropping the raw column doesn't remove the taint.
+# Raw `sector` carries far less outcome information and is deliberately not listed.
 LOOKAHEAD_TAINTED_COLS = [
     "status",
     "pl_zscore_sector", "pvp_zscore_sector", "roe_zscore_sector", "debt_equity_zscore_sector",
@@ -42,11 +28,7 @@ LOOKAHEAD_TAINTED_COLS = [
     "momentum_vs_sector_1m", "momentum_vs_sector_3m", "momentum_vs_sector_12m",
 ]
 
-# Raw macro columns carry heterogeneous units by construction (BCB's own SGS
-# series definitions -- see data_collection/config.py's BCB_SERIES comment).
-# A unit mismatch here previously produced a Critical audit finding (real_return/
-# excess_return silently treated a daily rate as annual); recorded here so a
-# future consumer reading this column directly doesn't repeat it.
+# Macro units differ by source; treating a daily rate as annual corrupts every rate feature.
 COLUMN_UNITS = {
     "selic": "percent per trading day (e.g. 0.0534 = 0.0534%/day)",
     "cdi": "percent per trading day (e.g. 0.0534 = 0.0534%/day)",
@@ -63,39 +45,16 @@ COLUMN_UNITS = {
 
 def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None, parquet_path=None,
                     survivorship_coverage=None):
-    """Reproducibility record + per-column distribution snapshot, one per build.
+    """Reproducibility record and per-column statistics for one build, saved next to the parquet.
+    Comparing two manifests reveals distribution drift that schema checks miss.
 
-    Written next to the parquet as ml_dataset.manifest.json. Comparing two
-    manifests (e.g. before/after a code change) surfaces silent distribution
-    drift that passes every schema check.
-
-    dropped_no_fundamentals: quality_filters.filter_tickers_with_no_fundamentals's
-    dropped_report, threaded through from main() -- records every ticker
-    excluded for zero fundamental coverage and why, so this source of
-    universe/survivorship bias is queryable from the manifest instead of only
-    existing as stdout log lines (2026-07-23 audit finding). Optional (None ->
-    recorded as an explicit "not tracked" marker) so callers that build a
-    dataset without running the real Stage 2 filter pipeline (most tests)
-    don't need to fabricate one.
-
-    parquet_path: stream column_stats from disk one column at a time instead
-    of requiring the full `dataset` resident in memory -- at US scale
-    (15.4M rows x ~190 cols) a dense `pd.read_parquet` before this call is
-    itself the OOM (~20GB, docs/US_DATASET_BUILD_PLAN.md §8.2). `dataset` may
-    be omitted when this is given. Default None preserves the original
-    in-memory path exactly -- BR's existing call is unaffected.
-
-    survivorship_coverage: optional per-year DataFrame from
-    sec.universe.compute_coverage() (roster_ciks/priced_ciks/coverage),
-    recorded as records so the US survivorship gap is a queryable manifest
-    field instead of a decision that only lives in a doc (closes the open
-    checkbox in docs/US_COLLECTOR_FIX_PLAN.md §4). BR has no equivalent
-    point-in-time roster to divide by -- None here (the default) is recorded
-    as "not tracked", same convention as dropped_no_fundamentals.
+    parquet_path: read statistics from disk one column at a time instead of from `dataset`,
+        which can then be omitted. The full US panel takes ~20GB in memory.
+    dropped_no_fundamentals: tickers excluded for having no fundamentals, and why.
+    survivorship_coverage: per-year frame from sec.universe.compute_coverage() (US only).
+    The last two are recorded as "not tracked" when None.
     """
-    # `output_path=None` (not `output_path=OUTPUT_PATH`) deliberately -- a
-    # bound default is captured at import time, so a test monkeypatching
-    # module.OUTPUT_PATH would be silently ignored. Re-read at call time.
+    # resolved at call time, so tests can monkeypatch OUTPUT_PATH
     if output_path is None:
         output_path = OUTPUT_PATH
 
@@ -122,9 +81,7 @@ def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None,
 
     if parquet_path is not None:
         pf = pq.ParquetFile(parquet_path)
-        # Schema/dtypes only, no rows read (cheap) -- select_dtypes reused
-        # so "what counts as numeric" can never diverge from the in-memory
-        # branch below.
+        # schema only, no rows read
         empty = pf.schema_arrow.empty_table().to_pandas()
         columns = list(empty.columns)
         numeric_cols = list(empty.select_dtypes(include="number").columns)
@@ -159,12 +116,8 @@ def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None,
         "date_max": date_max,
         "columns": columns,
         "lookahead_tainted_columns": [c for c in LOOKAHEAD_TAINTED_COLS if c in columns],
-        # Columns that are 100% NaN in this build -- e.g. ebitda_margin (US:
-        # ebitda itself is never collected, no D&A concept mapped) and its
-        # knock-ons (dividend_coverage_ratio, ebitda_growth_yoy). Derived from
-        # column_stats' existing nan_pct rather than a second full-column scan.
-        # Not dropped from the schema (keeps BR/US column sets aligned across
-        # builds) -- recorded so a consumer doesn't mistake "present" for "live".
+        # 100% NaN here (e.g. everything built on EBITDA in the US). Kept in the schema so BR
+        # and US columns stay aligned.
         "empty_columns": sorted(c for c, s in column_stats.items() if s["nan_pct"] >= 100.0),
         "column_units": {c: u for c, u in COLUMN_UNITS.items() if c in columns},
         "dropped_no_fundamentals": dropped_no_fundamentals if dropped_no_fundamentals is not None else "not tracked",
@@ -184,13 +137,8 @@ def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None,
 # =============================================================================
 
 def compute_split_dates(dataset, train_frac=0.7, val_frac=0.15):
-    """Walk-forward train/val/test cutoffs, one pair of dates for the whole dataset.
-
-    Split over unique trade_date, not row count: tickers have different history
-    lengths, so a row-count split would let long-history tickers drag the
-    boundary later than a short-history ticker would. Splitting on the calendar
-    keeps the cutoff dates identical regardless of which tickers are in scope.
-    """
+    """Train/val/test cutoff dates for the whole dataset. Split over unique dates, not rows, so
+    tickers with long histories don't shift the boundary."""
     dates = np.sort(dataset["trade_date"].unique())
     train_end = pd.Timestamp(dates[int(len(dates) * train_frac) - 1])
     val_end = pd.Timestamp(dates[int(len(dates) * (train_frac + val_frac)) - 1])
@@ -198,18 +146,12 @@ def compute_split_dates(dataset, train_frac=0.7, val_frac=0.15):
 
 
 def write_split_config(dataset, train_frac=0.7, val_frac=0.15, path=None):
-    """Leak-safe split boundaries as a small json, not materialized parquet copies.
+    """Save the split boundaries as JSON. Consumers filter by trade_date (train: <= train_end,
+    val: up to val_end, test: after it) instead of keeping three parquet copies in sync.
 
-    Filter ml_dataset.parquet by trade_date against these cutoffs at load time
-    (train: <= train_end, val: train_end < d <= val_end, test: > val_end)
-    instead of keeping three separate parquet files in sync with the source.
-
-    Only touches dataset["trade_date"] -- at build-dataset scale, pass
-    pd.read_parquet(path, columns=["trade_date"]) instead of the full
-    in-memory dataset to avoid loading the whole parquet just for this call
-    (see build_ml_dataset.py / build_us_dataset.py call sites).
+    Only reads dataset["trade_date"], so callers can pass a one-column frame.
     """
-    if path is None:  # see write_manifest's comment on why not `path=SPLIT_CONFIG_PATH`
+    if path is None:
         path = SPLIT_CONFIG_PATH
     train_end, val_end = compute_split_dates(dataset, train_frac, val_frac)
     is_train = int((dataset["trade_date"] <= train_end).sum())
@@ -238,28 +180,17 @@ def write_split_config(dataset, train_frac=0.7, val_frac=0.15, path=None):
 
 @dataclass(frozen=True)
 class FitWindow:
-    """A boundary a fitted scaler should train on: rows with
-    fit_start < trade_date <= fit_end (fit_start=None means "from the
-    beginning of history" -- expanding). fold_id names the artifact
-    directory when a config resolves to more than one window.
-    """
+    """Rows a scaler may train on: fit_start < trade_date <= fit_end. fit_start=None means from
+    the beginning. fold_id names the artifact directory when there is more than one window."""
     fold_id: str
     fit_start: Optional[pd.Timestamp]
     fit_end: pd.Timestamp
 
 
 def iter_fit_windows(split_config: dict) -> list[FitWindow]:
-    """Resolve the fit window(s) a scaler should train on, from the active
-    split configuration -- the one seam between evaluation methodology and
-    scaler fitting (docs/PER_TICKER_SCALING_PLAN.md §3.5). Callers (R3/R4
-    fitting code) never read train_end directly; they iterate the windows
-    this returns, so a future change to the split config format (rolling
-    windows, expanding folds, multiple folds) only ever touches this function.
-
-    Today's split_config.json (train_end/val_end) is the single-window,
-    expanding-from-start case. A future multi-fold/rolling format would add
-    a branch here (e.g. split_config["folds"]) and nowhere else.
-    """
+    """Fit windows for the active split config. The only place that knows the config format:
+    fitting code iterates these windows and never reads train_end, so rolling or multi-fold
+    splits would change just this function."""
     train_end = pd.Timestamp(split_config["train_end"])
     return [FitWindow(fold_id="full", fit_start=None, fit_end=train_end)]
 
@@ -274,16 +205,7 @@ def _manifest_fingerprint(manifest):
 
 
 def nan_regressions(prev_manifest, manifest, threshold=2.0):
-    """Report columns whose NaN% rose by >threshold percentage points.
-
-    Args:
-        prev_manifest: previous build's manifest dict
-        manifest: current build's manifest dict
-        threshold: pp rise to flag (default 2.0)
-
-    Returns:
-        list of column names that regressed, or empty list.
-    """
+    """Columns whose NaN% rose by more than `threshold` percentage points since prev_manifest."""
     regressions = []
     prev_stats = {col: stats.get("nan_pct", 0) for col, stats in prev_manifest.get("column_stats", {}).items()}
     curr_stats = {col: stats.get("nan_pct", 0) for col, stats in manifest.get("column_stats", {}).items()}
@@ -298,16 +220,9 @@ def nan_regressions(prev_manifest, manifest, threshold=2.0):
 
 
 def sync_dataset_version(manifest):
-    """Snapshot the current build into data/processed/dataset_v{N}/, skipping no-op reruns.
-
-    Copies (doesn't re-serialize) ml_dataset.parquet + its manifest + split_config
-    + the scalers/ directory (if any were fit for this build) into an immutable,
-    incrementing folder so an experiment can cite dataset_v{N} by name -- including
-    exactly which fitted scaler it used, not just which parquet. N only bumps when
-    the manifest's content fingerprint actually changed vs. the latest existing
-    version -- an unchanged rerun is skipped rather than piling up another 250MB+
-    copy.
-    """
+    """Copy the build (parquet, manifest, split config, scalers) into the next dataset_v{N}/, so
+    an experiment can cite it by name. Skipped when the content fingerprint matches the latest
+    version."""
     existing = sorted(
         (int(match.group(1)), path)
         for path in OUTPUT_PATH.parent.glob("dataset_v*")

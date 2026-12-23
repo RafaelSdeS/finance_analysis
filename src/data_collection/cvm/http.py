@@ -1,10 +1,5 @@
-"""cvm/http.py — shared CVM open-data download plumbing.
-
-Every CVM open-data source (FCA crosswalk, DFP/ITR statements, FRE shares,
-the ITR/DFP filing-date registers) is a yearly zip at the same URL shape,
-containing one or more semicolon-delimited, latin-1 CSVs. This is the one
-download-with-retry implementation; each step module reads whichever CSV
-member(s) it needs out of the zip via read_csv().
+"""cvm/http.py — download with retry for CVM open data: yearly zips of semicolon-separated latin-1
+CSVs, all at the same URL shape.
 """
 
 import csv
@@ -18,11 +13,8 @@ import requests
 log = logging.getLogger("cvm")
 
 DOC_URL = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/{doc}/DADOS/{doc_l}_cia_aberta_{year}.zip"
-# CVM open-data zip floor -- earlier years 404 and are skipped. Does NOT mean
-# every field is usable from 2010: FCA's own Codigo_Negociacao (trading code)
-# field is verified 100% blank for every filer, every year, 2010-2017 (live
-# re-check 2026-08-15 against the real CVM zips, not just this repo's cache)
-# -- crosswalk.py's ticker recovery has a real floor of 2018, four years past
+# Earlier years 404. FCA trading codes are blank before 2018, so tickers can only be recovered
+# from then on.
 # this constant.
 START_YEAR = 2010
 TIMEOUT = (15, 120)  # (connect, read) — fail fast on a stalled CVM connection
@@ -55,10 +47,7 @@ def fetch_zip(doc: str, year: int) -> zipfile.ZipFile | None:
 
 
 def fetch_csv_url(url: str) -> str | None:
-    """Retry-GET for a single non-zipped CVM CSV (e.g. cad_cia_aberta.csv, the
-    static company-master registry) -- same retry/timeout policy as fetch_zip,
-    for the one CVM source that isn't a yearly zip. Returns decoded text, or
-    None on a 404/exhausted-retries."""
+    """GET with retry for a CSV that isn't in a yearly zip. None on 404 or when retries run out."""
     for attempt in range(RETRIES + 1):
         try:
             resp = requests.get(url, timeout=TIMEOUT)

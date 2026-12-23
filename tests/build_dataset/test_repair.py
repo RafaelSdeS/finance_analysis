@@ -201,7 +201,7 @@ def test_repair_rescales_raw_ohlc_for_flagged_tickers(tmp_path, monkeypatch) -> 
 
 
 def test_glitch_repair_snaps_back_isolated_single_day_pulse() -> None:
-    """PETR4/ITUB4/SBSP3/... shape (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md): a
+    """PETR4/ITUB4/SBSP3/... shape (docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md): a
     single day's adj_close is corrupted -- ratio (adj_close/close) jumps hard
     on day D and reverts back to the pre-glitch level by day D+1, while close
     barely moves. Must repair only that one row, holding the prior day's
@@ -218,7 +218,7 @@ def test_glitch_repair_snaps_back_isolated_single_day_pulse() -> None:
 
 
 def test_glitch_repair_ignores_ratio_pulse_caused_by_bad_close() -> None:
-    """AFLT3's real shape (docs/DATA_LAYER_FOLLOWUP_FINDINGS.md): a single
+    """AFLT3's real shape (docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md): a single
     day's RAW close is the one that's wrong (not adj_close) -- close dips
     and bounces back while adj_close is already correctly, permanently
     adjusted (e.g. right after repair_unadjusted_splits fixed a real split

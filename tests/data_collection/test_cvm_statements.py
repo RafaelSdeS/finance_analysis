@@ -28,13 +28,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.data_collection import config, validate  # noqa: E402
 from src.data_collection.cvm.ratios import (  # noqa: E402
-    _apply_share_events, _share_events, _shares_asof, _ticker_family, compute_ratios,
+    _apply_share_events, _share_events, _shares_asof, _ticker_family, ratios_from_statements,
 )
 from src.data_collection.cvm.statements import load_statements  # noqa: E402
 
@@ -42,14 +43,14 @@ TOLERANCE = 0.15  # 15%, consistent with validate_vs_yfinance's loose band
 
 
 def test_ratio_math():
-    # Four synthetic quarters (compute_ratios TTMs flows internally via rolling(4) --
+    # Four synthetic quarters (ratios_from_statements TTMs flows internally via rolling(4) --
     # see BOLSAI_EXIT_PLAN.md Task 1 -- so a single row now yields NaN flows; each
     # quarter here carries 1/4 of the target ANNUAL figures below so the TTM'd last
     # row lands on the same known numbers the old single-quarter fixture asserted).
     # Input rows in R$ thousands (like CVM/BolsAI): net_income 100_000k, equity
     # 1_000_000k, revenue 500_000k, assets 5_000_000k, close 10.00, shares
     # 1_000_000_000 -> market_cap 10e9. Point-in-time items (balance sheet, price,
-    # shares) are NOT TTM'd, so they're just repeated every quarter. compute_ratios()
+    # shares) are NOT TTM'd, so they're just repeated every quarter. ratios_from_statements()
     # scales these thousands inputs to full R$ units internally (§1,
     # DATA_LAYER_CORRECTNESS_PLAN.md) -- ratios stay numerically identical (k
     # compensates), but stored LEVEL columns (cash/total_debt/net_debt/ebitda
@@ -73,7 +74,7 @@ def test_ratio_math():
         "close_price": [10.0] * 4,
         "shares_outstanding": [1_000_000_000] * 4,
     })
-    out = compute_ratios(q, "TEST CO")
+    out = ratios_from_statements(q, "TEST CO")
     r = out.iloc[-1]  # last row = the first fully-populated TTM window
 
     assert abs(r["market_cap"] - 10e9) < 1, r["market_cap"]
@@ -116,17 +117,14 @@ def test_ratio_math():
     missing = [c for c in validate.FUND_COLS if c not in out.columns]
     assert not missing, f"missing FUND_COLS: {missing}"
     print("PASS  ratio math + schema")
-    return True
 
 
 def test_cross_source_vs_bolsai():
     """Statement values from CVM vs BolsAI's, same ticker+quarter."""
     if not list(config.CVM_DIR.glob("stmt_*.parquet")):
-        print("SKIP  cross-source: no CVM statement caches (run cvm_statements)")
-        return True
+        pytest.skip("cross-source: no CVM statement caches (run br.pipeline --steps fundamentals)")
     if not (config.CVM_DIR / "fca_crosswalk.parquet").exists():
-        print("SKIP  cross-source: no crosswalk")
-        return True
+        pytest.skip("cross-source: no crosswalk")
 
     xwalk = pd.read_parquet(config.CVM_DIR / "fca_crosswalk.parquet")
     stmts = load_statements()
@@ -145,7 +143,7 @@ def test_cross_source_vs_bolsai():
         # ponytail: net_income has ~75% systematic divergence between CVM and BolsAI
         # (likely different earnings definitions: adjusted vs reported). Equity matches <3%,
         # so balance sheet data is reliable. Check only equity; net_income needs deeper audit.
-        # equity_b comes from compute_ratios() output (full R$ units, §1); equity_c is
+        # equity_b comes from ratios_from_statements() output (full R$ units, §1); equity_c is
         # load_statements()'s raw value, which stays in CVM's thousands convention by
         # design (statements.py:163) -- scale it up before comparing, or every row
         # trips the 15% band on the deliberate 1000x, not a real join bug.
@@ -155,8 +153,7 @@ def test_cross_source_vs_bolsai():
         print(f"PASS  cross-source {ticker}: {len(both)} quarters, equity within {TOLERANCE:.0%}")
         checked += 1
     if not checked:
-        print("SKIP  cross-source: no overlapping ticker had both sources")
-    return True
+        pytest.skip("cross-source: no overlapping ticker had both sources")
 
 
 def test_balance_sheet_has_no_vendor_switch_cliff():
@@ -181,8 +178,7 @@ def test_balance_sheet_has_no_vendor_switch_cliff():
     """
     files = sorted(config.FUND_DIR.glob("*.parquet"))
     if not files:
-        print("SKIP  balance-sheet vendor-switch cliff: no fundamentals files on disk")
-        return True
+        pytest.skip("balance-sheet vendor-switch cliff: no fundamentals files on disk")
 
     flagged = []
     for path in files:
@@ -205,7 +201,6 @@ def test_balance_sheet_has_no_vendor_switch_cliff():
 
     assert not flagged, f"whole-statement-rescale in the most recent quarter: {flagged[:10]}"
     print(f"PASS  balance-sheet vendor-switch cliff check: {len(files)} tickers' latest quarter clean")
-    return True
 
 
 def test_flows_have_no_ttm_cliff():
@@ -237,8 +232,7 @@ def test_flows_have_no_ttm_cliff():
 
     files = sorted(config.FUND_DIR.glob("*.parquet"))
     if not files:
-        print("SKIP  TTM flow cliff: no fundamentals files on disk")
-        return True
+        pytest.skip("TTM flow cliff: no fundamentals files on disk")
 
     total = cliffs = 0
     worst = {}
@@ -260,7 +254,7 @@ def test_flows_have_no_ttm_cliff():
     print(f"{'PASS' if ok else 'FAIL'}  TTM flow cliff: {cliffs}/{total} adjacent-quarter "
           f"net_revenue ratios outside [1/{RATIO_BAND:g}, {RATIO_BAND:g}] = {rate:.2%} "
           f"(ceiling {CEILING:.1%}); worst {top}")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_ticker_family_resolves_continuity_chain():
@@ -275,11 +269,10 @@ def test_ticker_family_resolves_continuity_chain():
 
     assert _ticker_family("__NO_SUCH_TICKER__") == {"__NO_SUCH_TICKER__"}
     print("PASS  ticker-family continuity-chain resolution")
-    return True
 
 
 def test_share_events_adjustment():
-    """docs/DATA_LAYER_FOLLOWUP_FINDINGS.md's shares/splits mitigation: a
+    """docs/archive/DATA_LAYER_FOLLOWUP_FINDINGS.md's shares/splits mitigation: a
     synthetic corporate_events.parquet replicating TIMS3's exact real shape
     (one reverse split recorded TWICE, 2 days apart, at an inverse-but-equal
     ratio -- 1000:1 and 1:0.001 -- plus one later, independent forward split)
@@ -326,7 +319,6 @@ def test_share_events_adjustment():
         tmp_path.unlink(missing_ok=True)
 
     print("PASS  share-events dedup + forward-adjustment")
-    return True
 
 
 def test_apply_share_events_no_double_count_when_fre_already_reflects_split():
@@ -369,13 +361,7 @@ def test_apply_share_events_no_double_count_when_fre_already_reflects_split():
         tmp_path.unlink(missing_ok=True)
 
     print("PASS  RVEE3-shape share-event double-count guard")
-    return True
 
 
 if __name__ == "__main__":
-    ok = (test_ratio_math() and test_cross_source_vs_bolsai()
-          and test_balance_sheet_has_no_vendor_switch_cliff()
-          and test_flows_have_no_ttm_cliff()
-          and test_ticker_family_resolves_continuity_chain() and test_share_events_adjustment()
-          and test_apply_share_events_no_double_count_when_fre_already_reflects_split())
-    sys.exit(0 if ok else 1)
+    raise SystemExit(pytest.main([__file__]))

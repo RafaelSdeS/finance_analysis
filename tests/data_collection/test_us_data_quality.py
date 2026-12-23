@@ -2,8 +2,7 @@
 test_us_data_quality.py
 ========================
 Whole-universe sanity sweep over data/raw/us/{prices,fundamentals,macro,sec} --
-the regression net for the audit run 2026-07-30 (see docs/US_COLLECTOR_BUG_AUDIT.md
-and US_COLLECTOR_FIX_PLAN.md for the full write-up). Reuses the same
+the regression net for the bugs in docs/US_COLLECTOR_FIX_PLAN.md. Reuses the same
 validate.py gates the collectors themselves call at write time, applied here
 across every file already on disk so a systemic regression (not just a single
 bad collection run) gets caught.
@@ -53,7 +52,7 @@ Two real findings this test encodes as regression guards, not just narrative:
      test_sec_artifacts_clean.
 
 Skips gracefully (prints SKIP, still exits 0) if data/raw/us isn't collected
-yet -- it's gitignored, unlike BR's git-tracked data/raw/.
+yet.
 
 Run from project root:
     python tests/data_collection/test_us_data_quality.py
@@ -68,6 +67,7 @@ sys.path.insert(0, str(ROOT))
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data_collection import validate  # noqa: E402
 
@@ -127,8 +127,7 @@ def test_prices_clean():
     price_dir = US_ROOT / "prices"
     files = sorted(price_dir.glob("*.parquet")) if price_dir.exists() else []
     if not files:
-        print("SKIP  prices: data/raw/us/prices not collected yet")
-        return True
+        pytest.skip("prices: data/raw/us/prices not collected yet")
 
     validate_errors = 0
     nan_ohlc_files = []
@@ -176,15 +175,14 @@ def test_prices_clean():
           f"{validate_errors} validate_prices errors ({len(nan_ohlc_files)} NaN-OHLC, "
           f"{len(other_error_files)} other), {len(inf_files)} with Inf, "
           f"{len(jump_warning_files)} jump-warning")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_fundamentals_clean():
     fund_dir = US_ROOT / "fundamentals"
     files = sorted(fund_dir.glob("*.parquet")) if fund_dir.exists() else []
     if not files:
-        print("SKIP  fundamentals: data/raw/us/fundamentals not collected yet")
-        return True
+        pytest.skip("fundamentals: data/raw/us/fundamentals not collected yet")
 
     gate_errors = 0
     inf_files = []
@@ -230,15 +228,14 @@ def test_fundamentals_clean():
           f"{len(inf_files)} with Inf, {len(neg_assets_files)} with negative total_assets "
           f"({neg_rate:.2%}), {len(ancient_end_files)} with implausible xbrl end dates "
           f"({ancient_rate:.2%}), {total_warnings} total warnings")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_macro_clean():
     macro_dir = US_ROOT / "macro"
     files = sorted(macro_dir.glob("*.parquet")) if macro_dir.exists() else []
     if not files:
-        print("SKIP  macro: data/raw/us/macro not collected yet")
-        return True
+        pytest.skip("macro: data/raw/us/macro not collected yet")
 
     ok = True
     for f in files:
@@ -251,7 +248,7 @@ def test_macro_clean():
         ok &= file_ok
         status = "PASS" if file_ok else "FAIL"
         print(f"{status}  macro/{name}: rows={len(df)} nan_rate={nan_rate:.1%} inf={has_inf} errors={r.errors}")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_sec_artifacts_clean():
@@ -282,8 +279,7 @@ def test_sec_artifacts_clean():
     """
     sec_dir = US_ROOT / "sec"
     if not sec_dir.exists():
-        print("SKIP  sec: data/raw/us/sec not collected yet")
-        return True
+        pytest.skip("sec: data/raw/us/sec not collected yet")
 
     ok = True
     crosswalk_ciks = set()
@@ -351,12 +347,8 @@ def test_sec_artifacts_clean():
               f"{filed.min().date()}-{filed.max().date()}, dup filename={dup}, cik<=0={bad_cik}, "
               f"future={future}, non-10K/Q forms={unknown}, quarter-label mismatch={mismatch}")
 
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 if __name__ == "__main__":
-    all_ok = (test_prices_clean()
-              & test_fundamentals_clean()
-              & test_sec_artifacts_clean()
-              & test_macro_clean())
-    sys.exit(0 if all_ok else 1)
+    raise SystemExit(pytest.main([__file__]))

@@ -1,22 +1,12 @@
 """
-cvm/filing_dates.py — CVM filing dates (real publication date per quarter).
+cvm/filing_dates.py — the date CVM received each quarterly filing (DT_RECEB).
 
-Downloads the CVM open-data filing registers (ITR quarterly, DFP annual) and
-extracts, for every company and fiscal quarter, the date CVM actually
-*received* the filing (DT_RECEB) — i.e. the real publication date of the
-numbers, as opposed to the fiscal quarter-end (DT_REFER) that BolsAI reports
-as `reference_date`.
+Stage 2 shows fundamentals only from this date. The statutory deadline isn't enough: the median
+filing takes 44 days, but ~9% of companies are late, some by over a year.
 
-Stage 2 uses this to make fundamentals visible in the dataset only from their
-true release date (measured Q1-2025: median lag 44 days, but 8.6% of companies
-file late, up to 443 days — a fixed statutory buffer can't cover those).
-
-Output:
-    data/raw/br/filing_dates/filing_dates.parquet
-        cnpj (digits only), cvm_code, reference_date, received_date, report_type
-
-Run once, then re-run quarterly (only missing/current years are downloaded):
-    python -m src.data_collection.br.cvm_statements --step filing_dates
+Output: data/raw/br/filing_dates/filing_dates.parquet, with cnpj (digits only), cvm_code,
+reference_date, received_date, report_type. Only missing years and the current one are downloaded:
+    python -m src.data_collection.br.pipeline --mode update --steps filing_dates
 """
 
 from datetime import date
@@ -81,9 +71,7 @@ def collect_filing_dates() -> pd.DataFrame:
             for t, y in zip(existing["report_type"], existing["reference_date"].dt.year)
         }
 
-    # Seeded from `existing` so a no-op rerun (nothing new published since last
-    # time -- the common case for a routine "re-run quarterly") has a defined
-    # result instead of crashing the summary below with a NameError.
+    # starts from `existing`, so a run with nothing new still has a result to summarize
     result = existing if existing is not None else pd.DataFrame(
         columns=["cnpj", "cvm_code", "reference_date", "received_date", "report_type"])
     total_collected = 0

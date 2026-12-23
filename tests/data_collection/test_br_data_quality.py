@@ -69,6 +69,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -176,8 +177,7 @@ def test_prices_clean():
     price_dir = BR_ROOT / "prices"
     files = sorted(price_dir.glob("*.parquet")) if price_dir.exists() else []
     if not files:
-        print("SKIP  prices: data/raw/br/prices not collected yet")
-        return True
+        pytest.skip("prices: data/raw/br/prices not collected yet")
 
     adj_precision_files = []
     other_error_files = []
@@ -228,15 +228,14 @@ def test_prices_clean():
     print(f"{'PASS' if ok else 'FAIL'}  prices: {len(files)} files, {len(other_error_files)} other "
           f"validate_prices errors, {len(adj_precision_files)} adj-precision, {len(jump_warning_files)} "
           f"jump-warning, {len(unsorted_files)} unsorted, {len(weekend_files)} with weekend rows")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_fundamentals_clean():
     fund_dir = BR_ROOT / "fundamentals"
     files = sorted(fund_dir.glob("*.parquet")) if fund_dir.exists() else []
     if not files:
-        print("SKIP  fundamentals: data/raw/br/fundamentals not collected yet")
-        return True
+        pytest.skip("fundamentals: data/raw/br/fundamentals not collected yet")
 
     validate_errors = []
     inf_files = []
@@ -258,7 +257,7 @@ def test_fundamentals_clean():
         print(f"note  fundamentals: {len(inf_files)} known file(s) with Inf, within ceiling: {inf_files[:10]}")
     print(f"{'PASS' if ok else 'FAIL'}  fundamentals: {len(files)} files, {len(validate_errors)} "
           f"validate_fundamentals errors, {len(inf_files)} with Inf ({inf_rate:.2%})")
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def _check_dividends_dir(root: Path, label: str) -> bool:
@@ -288,7 +287,7 @@ def test_dividends_clean():
     # test_us_data_quality.py only ever covered prices/fundamentals/macro.
     br_ok = _check_dividends_dir(BR_ROOT, "br")
     us_ok = _check_dividends_dir(US_ROOT, "us")
-    return br_ok and us_ok
+    assert br_ok and us_ok, "see the FAIL lines above"
 
 
 def test_reference_tables_clean():
@@ -434,15 +433,14 @@ def test_reference_tables_clean():
               f"future-dated={future}, pre-{_SHARES_MIN_DATE.year}={ancient}, "
               f"affected cnpjs={bad_cnpjs}")
 
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 def test_macro_clean():
     macro_dir = BR_ROOT / "macro"
     files = sorted(macro_dir.glob("*.parquet")) if macro_dir.exists() else []
     if not files:
-        print("SKIP  macro: data/raw/br/macro not collected yet")
-        return True
+        pytest.skip("macro: data/raw/br/macro not collected yet")
 
     ok = True
     for f in files:
@@ -479,13 +477,8 @@ def test_macro_clean():
         print(f"{'PASS' if pair_ok else 'FAIL'}  macro/selic-vs-cdi: {len(both)} shared days, "
               f"max |spread| {spread.max():.5f} (ceiling {_SELIC_CDI_MAX_SPREAD})")
 
-    return ok
+    assert ok, "see the FAIL lines above"
 
 
 if __name__ == "__main__":
-    all_ok = (test_prices_clean()
-              & test_fundamentals_clean()
-              & test_dividends_clean()
-              & test_reference_tables_clean()
-              & test_macro_clean())
-    sys.exit(0 if all_ok else 1)
+    raise SystemExit(pytest.main([__file__]))

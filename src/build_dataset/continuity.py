@@ -6,43 +6,24 @@ import pandas as pd
 
 from .paths import CONTINUITY_PATH
 
-# Beyond the announced share-exchange ratio, the old and new ticker are often
-# two independent vendor series each dividend-adjusted from their own anchor
-# (e.g. one never got a dividend adjustment applied at all, the other is
-# adjusted from "today" back to day one) -- splicing them at `ratio` alone
-# leaves a fake jump in adj_close sitting exactly at the boundary that
-# silently poisons every return/momentum feature computed across it
-# (confirmed 2026-07-14: B3SA3, BHIA3, TIMS3 -- see TOP50_ML_READINESS_AUDIT.md
-# §4). Reconcile with an empirical factor from the boundary values themselves;
-# skip when the mismatch is within normal 1-trading-day return noise so a
-# clean splice isn't perturbed by rounding.
+# The two legs are often adjusted for dividends from different anchors, so splicing at the
+# exchange ratio alone leaves a fake jump in adj_close. Correct it with the factor observed at the
+# boundary, unless the mismatch is within a normal day's move.
 ADJ_RECONCILE_TOL = 0.10
 
 
 def apply_ticker_continuity(prices, fundamentals, path=CONTINUITY_PATH):
     """Splice renamed/merged tickers into their surviving series.
 
-    Event types (data/raw/br/reference/ticker_continuity.json, hand-maintained):
-      rename: same legal entity under a new ticker — splice prices AND
-              fundamentals (history is genuinely continuous).
-      merger: the old ticker's entity ceased to exist — splice prices only
-              (shareholder-return continuity via the exchange ratio); its
-              fundamentals are dropped, so pre-boundary rows show
-              has_fundamentals=0 downstream like any early-history gap.
-      tender: cash-out, nothing to splice (no tender events are currently in
-              the map -- terminal-event payoffs for tickers that die
-              standalone, tender included, are handled downstream by
-              terminal_events.py off CVM's own cancellation registry, not by
-              continuity splicing).
+    Event types (data_collection/br/ticker_continuity.json, maintained by hand):
+      rename: same company under a new ticker. Splice prices AND fundamentals.
+      merger: the old company ceased to exist. Splice prices by the exchange ratio and drop its
+              fundamentals, so earlier rows have has_fundamentals=0.
+      tender: cash-out, nothing to splice; terminal_events.py handles the payoff.
 
-    Events apply in date order so chains (VVAR3->VIIA3->BHIA3) resolve. The
-    splice boundary is the NEW ticker's actual first trade date (ground
-    truth), not the documented event date — approximate dates in the map are
-    harmless.
+    Events apply in date order, so chains (VVAR3->VIIA3->BHIA3) resolve. The boundary is the new
+    ticker's first trade, so approximate dates in the map are harmless.
     """
-    if not path.exists():
-        return prices, fundamentals
-
     events = sorted(json.loads(path.read_text())["events"], key=lambda e: e["date"])
 
     print()
@@ -55,9 +36,8 @@ def apply_ticker_continuity(prices, fundamentals, path=CONTINUITY_PATH):
     adj_cols = [c for c in ("adj_open", "adj_high", "adj_low", "adj_close") if c in prices.columns]
     price_cols = [c for c in ("open", "high", "low", "close") if c in prices.columns] + adj_cols
 
-    # boundaries from the PRISTINE input: a leg spliced by an earlier event must
-    # not shift a later event's boundary (two legs onto one ticker would silently
-    # swallow the second leg instead of tripping the duplicate guard below)
+    # Boundaries come from the original input: a leg spliced by one event must not shift the next
+    # one's boundary, which would bypass the duplicate guard below.
     first_trade = prices.groupby("ticker")["trade_date"].min()
     first_fund = fundamentals.groupby("ticker")["reference_date"].min()
 
@@ -67,11 +47,8 @@ def apply_ticker_continuity(prices, fundamentals, path=CONTINUITY_PATH):
         if kind in ("tender", "keep_separate") or not (prices["ticker"] == old).any():
             continue
 
-        # Optional: the old ticker's raw feed can keep emitting near-zero-
-        # volume dead-stub noise for a few days after its REAL last trade but
-        # before the new ticker's first trade (see CCRO3->MOTV3's notes) --
-        # the boundary-only logic below would relabel that stub as the new
-        # ticker's own history. Drop it outright instead of splicing it in.
+        # Optional: the old ticker can keep printing near-zero-volume rows after its last real
+        # trade (see CCRO3->MOTV3's notes). Drop them instead of splicing them in.
         old_last_date = ev.get("old_last_date")
         if old_last_date is not None:
             stub = (prices["ticker"] == old) & (prices["trade_date"] > pd.Timestamp(old_last_date))
@@ -85,27 +62,22 @@ def apply_ticker_continuity(prices, fundamentals, path=CONTINUITY_PATH):
             prices = prices[~((prices["ticker"] == old) & (prices["trade_date"] >= boundary))]
         old_rows = prices["ticker"] == old
         prices.loc[old_rows, price_cols] = prices.loc[old_rows, price_cols] * ratio
-        # volume scales inversely so dollar volume (volume*price) stays invariant
-        # across the splice -- same reasoning as repair.py's split-volume fix.
-        # Without this, amihud_illiquidity (volume*adj_close in the denominator)
-        # jumps by `ratio` right at the merger boundary.
+        # volume scales inversely, so dollar volume stays the same across the splice
         if kind == "merger" and ratio != 0:
             vol_cols_present = [c for c in ("volume", "volume_adjusted") if c in prices.columns]
             if vol_cols_present:
-                # round back to int -- volume is a share count, and dividing
-                # an int64 column produces float which upcasts the WHOLE
-                # column (not just these rows) once assigned back via .loc
+                # back to int, or the assignment turns the whole column into float
                 scaled = (prices.loc[old_rows, vol_cols_present] / ratio).round()
                 prices.loc[old_rows, vol_cols_present] = scaled.astype("int64")
 
-        # adj_close basis reconciliation (see ADJ_RECONCILE_TOL docstring above)
+        # reconcile the adj_close basis (see ADJ_RECONCILE_TOL)
         if boundary is not None and pd.notna(boundary) and adj_cols and old_rows.any():
             old_last = prices.loc[old_rows].sort_values("trade_date").iloc[-1]
             new_first_rows = prices.loc[(prices["ticker"] == new) & (prices["trade_date"] == boundary), "adj_close"]
             old_last_adj = old_last["adj_close"]
             if len(new_first_rows) and pd.notna(old_last_adj) and old_last_adj != 0 and pd.notna(new_first_rows.iloc[0]):
                 adj_factor = new_first_rows.iloc[0] / old_last_adj
-                # sanity check: factors >50x or <1/50x indicate unrepaired vendor corruption, not a real splice
+                # factors beyond 50x mean vendor corruption, not a real splice
                 if abs(adj_factor - 1.0) > ADJ_RECONCILE_TOL:
                     if adj_factor > 50.0 or adj_factor < 0.02:
                         print(f"    WARNING: adj_close factor {adj_factor:.4f} outside [1/50, 50] — likely unrepaired split basis, skipping")

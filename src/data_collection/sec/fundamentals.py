@@ -1,13 +1,8 @@
-"""sec/fundamentals.py — combine the XBRL (2007+), EX-27 (usably 1995-2000),
-and Item 6 (2001-2006 gap) tiers into one point-in-time fundamentals table
-per company.
+"""sec/fundamentals.py — combine the SEC tiers into one point-in-time table per company:
+XBRL (2007+), EX-27 (1995-2000), 10-Q HTML and Item 6 (both 2001-2006).
 
-Item 6 is ANNUAL only (one row per fiscal year, not per quarter like the
-other two tiers) -- its `fiscal_year` is mapped to `end` = that year's
-Dec-31, a simplification for calendar-fiscal-year companies (Item 6's own
-tables don't reliably expose an exact fiscal year-end date the way XBRL/EX-27
-do). Flagged via `fundamentals_tier == "item6"` rather than silently blended
-in as if it were a real quarterly observation.
+Item 6 is ANNUAL: its `fiscal_year` becomes `end` = Dec-31 of that year, corrected below for
+other fiscal year ends, and rows are marked `fundamentals_tier == "item6"`.
 """
 
 import logging
@@ -21,46 +16,23 @@ from . import companyfacts, crosswalk, fds, selected_financial_data, tenq, unive
 
 log = logging.getLogger("sec")
 
-# XBRL preferred over EX-27/tenq/Item 6 on any overlapping fiscal period
-# (richer, more reliable -- see plan §2.0); EX-27 above tenq (structured
-# tag-value data beats HTML table scraping, and they only overlap in early
-# 2001); tenq above item6 (real quarterly resolution, vs. item6's annual-only,
-# most parse-fragile tier in this pipeline). In practice the tiers shouldn't
-# overlap much (EX-27 usably ends 2000, tenq covers 2001-2006, item6 covers
-# the same 2001-2006 window as a fallback, XBRL starts ~2006-2007), but
-# resolve deterministically rather than leave a silent duplicate `end` if one does.
+# Which tier wins when two cover the same period, most reliable first: structured XBRL, then
+# EX-27 tag values, then 10-Q tables (quarterly), then Item 6 (annual, most fragile parse).
 _TIER_PRIORITY = {"xbrl": 0, "ex27": 1, "tenq": 2, "item6": 3}
 
 
 def _derive_annual_q4(quarters: pd.DataFrame, annual: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Q4 = item6's annual FY total - sum(tenq's Q1+Q2+Q3), for fiscal years
-    where tenq covers exactly 3 real quarters that plausibly nest inside
-    item6's FY window (docs/US_QUARTERLY_BACKFILL_PLAN.md Phase 4). Returns
-    (quarters + derived Q4 rows, annual rows NOT consumed) -- a consumed
-    annual row is REMOVED here, not left for the general tier-priority dedup
-    to resolve later: item6's `end` is only a Dec-31-ish guess (see the
-    non-calendar-FYE correction above), so relying on cluster_period_ends's
-    10-day tolerance to catch the collision could silently ship BOTH the
-    annual (12mo) and derived (3mo) row for the same real period if the
-    guess misses by more than that -- the exact schema defect this project
-    exists to fix, reintroduced at the fix site.
+    """Q4 = item6's annual total minus tenq's Q1+Q2+Q3. Returns (quarters + derived Q4s, the
+    annual rows not consumed). Consumed rows are removed here: item6's `end` is approximate, so
+    the later dedup could keep both the annual and the derived row for one period.
 
-    Guards, all -> no Q4 derived, the annual row is left untouched (never
-    fabricate): exactly 3 quarters must nest in (fy_end-370d, fy_end-20d];
-    consecutive quarter spacing 60-120 days; Q3 within 60-120 days of the FY
-    end; and the derived Q4's revenue must be a plausible share of the FY
-    total (0-60%) -- the one genuinely INDEPENDENT check available here
-    (Q1+Q2+Q3+Q4==FY is circular once Q4 is *defined* as the residual), and
-    it catches a unit-multiplier mismatch between the item6 table and tenq's
-    table, a wrong fiscal-year match, or a mid-year restatement, all at once,
-    with no per-company tuning -- the same shape of check as fundamentals.py's
-    own _FLOORS, just relative instead of absolute.
+    A Q4 is derived only when all hold, otherwise the annual row is left alone:
+      - exactly 3 quarters in (fy_end-370d, fy_end-20d], spaced 60-120 days apart, the last one
+        60-120 days before the year end;
+      - the derived revenue is 0-60% of the year. This is the one independent check, and it
+        catches unit mismatches, wrong year matches and restatements.
 
-    The derived row keeps EVERY OTHER item6 column as-is (total_assets,
-    equity, eps_basic, dividends_per_share, item6_form/filename...) -- those
-    describe the exact same real date (fy_end) whether the flow columns are
-    annual or Q4-only, same convention as companyfacts._derive_q4's own
-    instant-columns-pass-through design.
+    Non-flow columns keep item6's values, since they describe the same date.
     """
     if quarters.empty or annual.empty:
         return quarters, annual
@@ -99,40 +71,18 @@ def _derive_annual_q4(quarters: pd.DataFrame, annual: pd.DataFrame) -> tuple[pd.
     if not derived_rows:
         return quarters, annual
     derived = pd.DataFrame(derived_rows)
-    ratios = derived.apply(lambda r: compute_ratios(r.to_dict(), unit_scale=1), axis=1, result_type="expand")
+    ratios = derived.apply(lambda r: compute_ratios(r.to_dict()), axis=1, result_type="expand")
     derived[ratios.columns] = ratios
     quarters = (pd.concat([quarters, derived], ignore_index=True, sort=False)
                   .sort_values("end").reset_index(drop=True))
     annual = annual.drop(index=consumed_idx).reset_index(drop=True)
     return quarters, annual
 
-# A handful of CIKs are genuine corporate spinoffs/split-offs/post-bankruptcy
-# successors whose SEC companyfacts XBRL data includes PRE-SEPARATION
-# comparative financials describing a legally different predecessor entity --
-# not this company's own standalone history. Unlike CIK_OVERRIDES
-# (crosswalk.py's shell-CIK fix), the CIK here is already the right one for
-# the ticker; the problem is upstream SEC XBRL data blending a predecessor's
-# books into the new registrant's own facts, an inverse-shaped version of the
-# same "wrong entity's numbers under this ticker" risk. Found auditing a
-# "751/1,848 tickers have a fundamentals gap" symptom (2026-07-29): most of
-# that gap turned out to be the selected_financial_data.py cascade bug (see its
-# _FISCAL_YEAR_MIN/_MAX), but 40 of the remaining xbrl-tier cases are this,
-# confirmed via SEC's own filing-type signal (Form 10-12B/G = share
-# distribution to existing shareholders, the standard spin-off registration
-# mechanism) or, for the smaller remainder registered via an S-4 exchange
-# offer instead, independently confirmed the pre-separation business still
-# trades separately today under its own ticker. Many more candidates were
-# checked and rejected: redomiciliations/tax inversions (same single company,
-# re-incorporated abroad), pre-IPO holdco insertions and PE-backed re-IPOs
-# (same company, no second entity created), and mergers where neither
-# original party still trades separately (no live double-counting risk, just
-# an unresolvable "whose history is this" question not worth guessing at) --
-# see docs/US_EQUITIES_EXPANSION_PLAN.md's Phase 7 section for the full
-# category breakdown and the ~60 rejected candidates.
-#
-# Cutoff = the date the NEW entity actually came into existence (its CIK's
-# earliest filing or formerName); fundamentals rows with `end` before this
-# are dropped, not blended -- there is no correct predecessor value to keep.
+# Spin-offs, split-offs and post-bankruptcy successors whose XBRL data includes comparatives
+# from the PREDECESSOR, a legally different company. Rows with `end` before the date the new
+# entity came into existence are dropped. Each was confirmed through its Form 10-12B/G or
+# exchange offer. Redomiciliations, re-IPOs and mergers don't belong here (same company, or no
+# predecessor still trading); rejected candidates are in docs/US_EQUITIES_EXPANSION_PLAN.md.
 PREDECESSOR_CUTOFFS = {
     1675149: "2016-06-29",  # AA: Alcoa Corp, spun from Alcoa Inc (now Arconic)
     2035989: "2024-09-06",  # AMRZ: Amrize, spun from Holcim
@@ -181,34 +131,17 @@ _FLOORS = {"total_assets": 1e5, "net_revenue": 1e4, "equity": 1e4}
 
 
 def _reject_implausible_floors(df: pd.DataFrame, cik: int) -> pd.DataFrame:
-    """Absolute-floor rejection: a company that cleared the universe gate
-    cannot genuinely have $20 of total assets. Confirmed 2026-08-01: CVBF's
-    2006/2007 item6 rows read total_assets 0.0/20.0 against a real ~$6.5B
-    (its very next xbrl-tier row); BPOP's item6 net_income reads as low as
-    740 against other years' ~$100M+ -- a per-filing unit-multiplier
-    ((in thousands)/(in millions)) misapplication, not a uniform tier
-    offset (see selected_financial_data.detect_unit_multiplier / fds.py's
-    MULTIPLIER handling -- both tiers DO implement scaling, just not always
-    correctly per-filing). NaN'd, never guessed (loaders.load_dividends'
-    convention) -- deliberately NOT companyfacts.reject_sequential_outliers
-    here: that seeds from a ticker's DOMINANT magnitude cluster, right for
-    shares_outstanding but wrong for a company that legitimately grew 100x
-    over 30 years of real filings. (ponytail: floors, not a parser fix --
-    the underlying item6 year-label misparse, some rows' `end` traces back
-    to a filing >10y later, see audit doc §3, is a separate, unattempted
-    project.)
+    """NaN values below any real public filer's size, such as total_assets of 20: the unit
+    caption was misread for that filing. Never guessed.
 
-    Applied per-tier (xbrl/tenq/item6, right after each is built) as well as
-    on the final combined result -- real bug, confirmed 2026-08-12: applying
-    this ONLY at the very end used to let a known-implausible value (e.g.
-    CVBF's item6 total_assets=20.0) sit in `gap`/`quarters`/`xbrl` while they
-    were combined into `trusted`, the cross-tier reference
-    infer_multiplier_from_trusted_tiers anchors its ex27 multiplier inference
-    to -- a garbage reference could then validate a wrong multiplier as
-    'confirmed' purely by coincidence. The final pass stays too, since
-    _derive_annual_q4's subtraction can produce a fresh implausible value
-    (e.g. a near-zero derived Q4) that no per-tier pass could have caught
-    earlier.
+    reject_sequential_outliers would be wrong here: a company can legitimately grow 100x.
+
+    Runs on each tier before they are combined, because infer_multiplier_from_trusted_tiers
+    uses them as a reference and a bad value could confirm a wrong multiplier. Runs again at
+    the end, because deriving Q4 can create new implausible values.
+
+    ponytail: floors, not a parser fix. Some item6 rows get their year from a filing over 10
+    years later; that would need its own investigation.
     """
     for col, floor in _FLOORS.items():
         if col not in df.columns:
@@ -223,9 +156,8 @@ def _reject_implausible_floors(df: pd.DataFrame, cik: int) -> pd.DataFrame:
 
 
 def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
-    """One CIK's combined fundamentals across all three built tiers, one row
-    per fiscal period, each stamped with `fundamentals_tier` and a real
-    `fundamentals_available_date` (never the period end -- plan §5.2)."""
+    """One CIK's fundamentals across all tiers, one row per fiscal period, with
+    `fundamentals_tier` and the real `fundamentals_available_date` (never the period end)."""
     frames = []
 
     xbrl = pd.DataFrame()
@@ -242,8 +174,7 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
     if not ex27.empty:
         ex27 = ex27.rename(columns={"fds_period_end": "end"})
         ex27["fundamentals_tier"] = "ex27"
-        # NOT appended to frames yet -- infer_multiplier_from_trusted_tiers
-        # below needs quarters/gap (tenq/item6) built first as a reference.
+        # appended to frames later: its multiplier check needs the other tiers first
 
     quarters = tenq.build_cik_history(cik, filings)
     if not quarters.empty:
@@ -253,42 +184,19 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
     gap = selected_financial_data.build_cik_history(cik, filings)
     if not gap.empty:
         gap["end"] = pd.to_datetime(gap["fiscal_year"].astype(str) + "-12-31")
-        # Non-calendar-fiscal-year companies break the Dec-31 assumption above,
-        # producing an impossible end > fundamentals_available_date -- confirmed
-        # on ADP (real FYE is June 30; its Aug-filed 10-K got labeled with a
-        # Dec-31 "end" that hadn't happened yet at filing time).
+        # Dec-31 is wrong for other fiscal year ends, and shows up as a period ending after its
+        # own filing (ADP's fiscal year ends in June).
         impossible = gap["end"] > gap["fundamentals_available_date"]
         if impossible.any():
-            # Derive this company's real fiscal quarter-end from whichever row
-            # proves the naive Dec-31 guess impossible: the latest standard
-            # calendar quarter-end STRICTLY BEFORE that row's own filing date
-            # (QuarterEnd subtraction guarantees this by construction). Apply
-            # the same (month, day, year-offset-from-fiscal_year) template to
-            # EVERY row for this CIK -- a company's fiscal year-end doesn't
-            # change year to year. The year OFFSET matters, not just
-            # month/day: confirmed on CRM/NTAP (real FYE Jan/Apr) -- their
-            # true fiscal-year-end quarter falls in the CALENDAR YEAR BEFORE
-            # the fiscal_year label (e.g. "fiscal 2005" ends Jan-2005, whose
-            # nearest safe quarter-end is Dec-2004), so reusing bare
-            # month/day against each row's own fiscal_year (the prior fix)
-            # produced a DIFFERENT still-impossible date (e.g. "2005-12-31"
-            # for a company whose year rolls into the prior calendar year).
-            # An earlier version of this derivation subtracted ~2 months then
-            # rounded UP to the CONTAINING quarter -- for filings less than
-            # ~2 months past their own quarter boundary that rounds FORWARD
-            # past the filing date itself. Confirmed on CRM, NTAP, LRCX,
-            # ADSK (2026-07-28): e.g. CRM filed 2005-03-25, "-2mo" gives
-            # 2005-01-25, rounding up to Q1's end (2005-03-31) -- 6 days
-            # AFTER the filing that supposedly reported it.
+            # Take the last calendar quarter-end before the offending filing as the company's
+            # real year end, and apply its month, day and YEAR OFFSET to every row: "fiscal
+            # 2005" can end in January 2005, so the safe quarter-end falls in 2004.
             flagged = gap.loc[impossible].iloc[0]
             q_end = flagged["fundamentals_available_date"] - pd.offsets.QuarterEnd(n=1, startingMonth=3)
             year_offset = q_end.year - flagged["fiscal_year"]
             gap["end"] = pd.to_datetime((gap["fiscal_year"] + year_offset).astype(str)
                                          + f"-{q_end.month:02d}-{q_end.day:02d}")
-            # Belt-and-suspenders: the shared template can still overshoot a
-            # SPECIFIC row's own (shorter-lag) filing -- clamp any remaining
-            # violator to ITS OWN safe quarter-end rather than leave an
-            # impossible ordering in the data.
+            # A row filed sooner than usual can still violate it; clamp that row on its own.
             still_bad = gap["end"] > gap["fundamentals_available_date"]
             if still_bad.any():
                 gap.loc[still_bad, "end"] = (gap.loc[still_bad, "fundamentals_available_date"]
@@ -296,32 +204,15 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
         gap["fundamentals_tier"] = "item6"
         gap = _reject_implausible_floors(gap, cik)
 
-    # ex27 rows with NO explicit <MULTIPLIER> anywhere in this CIK's own ex27
-    # history (fds._fill_missing_multipliers had no same-tier sibling to
-    # borrow from at all -- confirmed real on AEO/ATNI/AUSI/... 2026-08-06)
-    # get one more chance against the other, individually more reliable,
-    # tiers built above. See fds.infer_multiplier_from_trusted_tiers. xbrl/
-    # quarters/gap are already floor-rejected above BEFORE they're combined
-    # into `trusted` -- real bug, confirmed 2026-08-12: doing that only at
-    # the very end (on the final `result`) let a known-implausible value
-    # (e.g. CVBF's item6 total_assets=20.0) sit in this reference and
-    # validate a wrong ex27 multiplier as 'confirmed' purely by coincidence.
+    # ex27 rows whose CIK never declares <MULTIPLIER> are checked against the other tiers.
     if not ex27.empty:
         others = [f for f in (xbrl, quarters, gap) if not f.empty]
-        # Real bug, confirmed 2026-08-12: pd.concat([]) raises ValueError
-        # ("No objects to concatenate") whenever ex27 is a CIK's ONLY
-        # populated tier -- the caller's broad except then silently dropped
-        # that company's entire fundamentals output over a crash this
-        # function could avoid entirely (infer_multiplier_from_trusted_tiers
-        # already handles an empty `trusted` frame gracefully, a no-op).
+        # concat([]) raises, and ex27 can be a company's only tier
         trusted = pd.concat(others, ignore_index=True, sort=False) if others else pd.DataFrame()
         ex27 = fds.infer_multiplier_from_trusted_tiers(ex27, trusted)
         frames.append(ex27)
 
-    # tenq/item6 tags must already be set above -- _derive_annual_q4's
-    # derived Q4 rows inherit the item6 row's own fundamentals_tier ("item6",
-    # since most of the derived row's columns still come from it), and must
-    # not be clobbered by a blanket post-hoc tag assignment on `quarters`.
+    # Derived Q4 rows keep the item6 row's tier, so the tags must be set before this.
     if not quarters.empty and not gap.empty:
         quarters, gap = _derive_annual_q4(quarters, gap)
     if not quarters.empty:
@@ -335,16 +226,8 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
     combined = pd.concat(frames, ignore_index=True, sort=False)
     combined["cik"] = cik
     combined["_priority"] = combined["fundamentals_tier"].map(_TIER_PRIORITY)
-    # Cluster 'end' across tiers before dedup, don't rely on exact equality.
-    # Item6's Dec-31-style rounding and xbrl/ex27's exact fiscal-calendar
-    # dates (e.g. "2007-09-29") can describe the SAME real period a few days
-    # apart -- an exact-date dedup misses this and keeps both as separate
-    # rows. Real bug, found scaling to ~465 companies (2026-07-28): 40 such
-    # tier-boundary duplicates (AAPL, INTC, JNJ, MAR, CSX...). Reuses the
-    # same tolerance-clustering already applied intra-tier in
-    # companyfacts.py (same shape of bug, different tier boundary). The
-    # winning row keeps its OWN 'end' (not the cluster midpoint) -- the
-    # cluster only decides which duplicate to drop.
+    # Tiers can date the same period a few days apart (item6's Dec-31 vs. the real "2007-09-29"),
+    # so dedup by cluster rather than exact date. The winner keeps its own `end`.
     combined["_end_cluster"] = combined["end"].map(companyfacts.cluster_period_ends(combined["end"]))
     result = (combined.sort_values(["_end_cluster", "_priority"])
                        .drop_duplicates(subset="_end_cluster", keep="first")
@@ -352,16 +235,8 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
                        .sort_values("fundamentals_available_date")
                        .reset_index(drop=True))
 
-    # Last line of defense, not a derivation: every fix above targets a KNOWN
-    # shape of bug, but the source data itself occasionally has one too --
-    # confirmed on WMT's real XBRL: a CashAndCashEquivalentsAtCarryingValue
-    # fact tagged end=2012-12-31 (not even one of WMT's real Jan/Apr/Jul/Oct
-    # fiscal quarter-ends) filed 2012-03-27, nine months before the period it
-    # claims to describe -- a genuine upstream tagging error, not anything
-    # our derivation logic could "fix" correctly, since there's no right
-    # answer to derive. Rather than chase every possible upstream anomaly
-    # shape, enforce the invariant itself at the one point all three tiers
-    # converge: drop (and log) whatever still violates it.
+    # Enforce the invariant where all tiers meet. Some source facts are simply wrong: Walmart
+    # has one for 2012-12-31 filed in March 2012.
     bad = result["end"] > result["fundamentals_available_date"]
     if bad.any():
         log.warning("fundamentals CIK %s: dropping %d row(s) with end > fundamentals_available_date "
@@ -377,20 +252,9 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
                         cik, predecessor.sum(), cutoff, result.loc[predecessor, "end"].dt.date.tolist())
             result = result[~predecessor].reset_index(drop=True)
 
-    # Last line of defense, not just a repeat of the per-tier passes above:
-    # _derive_annual_q4's subtraction can itself produce a fresh implausible
-    # value (e.g. a near-zero derived Q4) no earlier per-tier pass could have
-    # caught. See _reject_implausible_floors's own docstring for the
-    # CVBF/BPOP cases this guards against.
     result = _reject_implausible_floors(result, cik)
 
-    # shares_outstanding now arrives from up to 4 independent sources (xbrl's
-    # own dei/us-gaap tags, already outlier-checked in isolation by
-    # companyfacts.py's own attached-items pass, plus the 3 pre-2009 tiers'
-    # cover-page parses -- see cover_page.py). Re-run the same majority-
-    # cluster check across the FULL combined per-CIK series so a cover-page
-    # misparse from one tier gets judged against the company's whole real
-    # history, not just its own narrow slice.
+    # Share counts come from up to 4 sources, so judge each against the full history.
     if "shares_outstanding" in result.columns:
         result = result.sort_values("end").reset_index(drop=True)
         result = companyfacts.reject_sequential_outliers(result, "shares_outstanding")
@@ -401,24 +265,14 @@ def build_company_fundamentals(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
 
 def collect_fundamentals_us(tickers: list[str], fund_dir=None, workers: int = 8,
                              skip_existing: bool = False) -> None:
-    """Batch driver: ticker -> CIK (tier-1 crosswalk) -> build_company_fundamentals()
-    -> data/raw/us/fundamentals/{ticker}.parquet. Skips tickers the tier-1 crosswalk
-    can't resolve (dead companies -- see plan §4.3) or that yield no fundamentals at
-    all from either tier, logging why rather than silently continuing.
+    """Build and save fundamentals for each ticker. Skips, and logs, tickers with no CIK in the
+    tier-1 crosswalk or with no data in any tier.
 
-    Runs `workers` tickers concurrently (I/O-bound: mostly waiting on SEC HTTP
-    responses). This does NOT lift SEC's 10 req/s cap -- http._throttle() is a
-    single lock shared by every thread, so total request rate is unchanged.
-    The speedup instead comes from overlapping each ticker's own per-request
-    latency/backoff with other tickers' work, rather than one ticker's full
-    multi-request build finishing before the next one even starts.
+    `workers` overlaps network latency; it doesn't raise the request rate, since
+    http._throttle() is one lock shared by all threads.
 
-    `skip_existing` (default off) is for resuming a crashed/killed run only --
-    it skips a ticker whose output parquet already exists rather than rebuilding
-    it. Leave off for a real rebuild (e.g. after a derivation fix like the item6
-    cascade or a CONCEPT_MAP addition): those need every already-collected
-    company redone, not just new ones, or the fix silently never reaches rows
-    already on disk.
+    `skip_existing` is only for resuming a crashed run. After a parser fix leave it off, or the
+    fix never reaches files already on disk.
     """
     fund_dir = fund_dir or config.US_FUNDAMENTALS_DIR
     fund_dir.mkdir(parents=True, exist_ok=True)

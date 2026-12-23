@@ -1,16 +1,9 @@
 """
-alpha.py -- Stage A forecaster (proposal §2, §2.6): LightGBM regression on
-the forward-excess-return-over-CDI label, retrained at each quarterly
-rebalance on an EXPANDING, PURGED + EMBARGOED window (Lopez de Prado): a
-training row is only used if its own label window has fully closed at
-least `embargo_days` before the rebalance date being predicted for -- no
-lookahead, plus a buffer against serial-correlation-induced optimism.
+alpha.py -- Stage A forecaster: LightGBM regression on the forward excess return over CDI,
+retrained at each rebalance on an expanding window. A row is used only if its label window
+closed at least `embargo_days` before the prediction date (purge + embargo, Lopez de Prado).
 
-Native NaN handling (no imputation): LightGBM learns a default split
-direction for missing values, so the raw feature matrix -- NaNs and all --
-goes in directly. The info-age/NaN-explainer flags in features.py's
-INFO_AGE_FLAGS group are exactly what let it use "this is missing" as a
-signal in its own right.
+NaNs go in as they are: LightGBM learns a split direction for missing values.
 """
 
 import lightgbm as lgb
@@ -19,21 +12,13 @@ import pandas as pd
 
 from src.portfolio.features import feature_columns
 
-DEFAULT_EMBARGO_DAYS = 21  # ~1 trading month -- absorbs residual serial correlation at the boundary
+DEFAULT_EMBARGO_DAYS = 21  # ~1 trading month, absorbs serial correlation at the boundary
 
-DEFAULT_N_ESTIMATORS = 50  # not 100 (LightGBM's own default) or 200: measured
-# empirically (2026-07-24 diagnostic, last 20 rebalance dates) that
-# out-of-sample rank-IC gets monotonically WORSE as n_estimators grows on
-# this weak-signal, few-independent-period problem (0.112 at 50 vs 0.042 at
-# 2000). Set once here so every caller gets the better setting by default
-# instead of re-guessing it per script (run_alpha_diagnostic.py used to
-# still hardcode 200 -- the worse setting -- after this was found).
+# Out-of-sample rank-IC falls as trees are added on this weak signal (0.112 at 50, 0.042 at 2000).
+DEFAULT_N_ESTIMATORS = 50
 
-# monotone_constraints (proposal §4.1): forward return should be non-decreasing
-# in earnings_yield_vs_selic (the equity-vs-cash spread, the actual decision
-# variable) -- a structural regularizer against the tree overfitting a raw
-# SELIC-level threshold to one historical hiking episode. Every other
-# feature is left unconstrained (0).
+# Forward return shouldn't decrease as equities get cheaper relative to SELIC. The constraint
+# keeps trees from fitting a raw rate threshold to a single hiking cycle.
 MONOTONE_FEATURE = "earnings_yield_vs_selic"
 
 
@@ -43,14 +28,9 @@ def _global_trading_dates(df: pd.DataFrame) -> pd.DatetimeIndex:
 
 def _label_close_dates(trade_dates: pd.Series, global_dates: pd.DatetimeIndex,
                         horizon_td: int) -> pd.Series:
-    """Safe-side approximate label-window-close date per row: the WHOLE-MARKET
-    trading calendar's date `horizon_td` positions after each row's date.
-    (labels.py itself uses each ticker's own row sequence for the label
-    formula -- this uses the global calendar instead, purely for the purge
-    boundary, a deliberately simple approximation; the embargo buffer
-    absorbs the gap for any ticker with idiosyncratic trading halts.)
-    NaT for rows too near the end of history (no valid close date yet).
-    """
+    """Date each row's label window closes, on the whole market's calendar; NaT near the end of
+    history. labels.py uses each ticker's own rows, so this is approximate for halted tickers,
+    and the embargo absorbs the difference."""
     pos = global_dates.searchsorted(trade_dates.to_numpy())
     close_pos = pos + horizon_td
     valid = close_pos < len(global_dates)
@@ -60,17 +40,8 @@ def _label_close_dates(trade_dates: pd.Series, global_dates: pd.DatetimeIndex,
 
 def _purge_embargo_mask(df: pd.DataFrame, as_of: pd.Timestamp, horizon_td: int,
                          embargo_days: int, close_dates: pd.Series | None = None) -> pd.Series:
-    """Boolean mask: rows usable to train a model that predicts AT `as_of`
-    -- their own label window must have fully closed at least `embargo_days`
-    before `as_of` (purge + embargo, Lopez de Prado; see module docstring).
-
-    `close_dates` (default None, computed internally): pass a precomputed
-    _label_close_dates(...) result to skip recomputing it here -- it depends
-    only on `df`/`horizon_td`, never on `as_of` (only `cutoff` does), so
-    walk_forward_predict computes it ONCE outside its retrain loop instead of
-    once per rebalance date (2026-08-13: ~65 dates in a typical run, each
-    previously re-doing a full unique+sort of the whole panel plus a
-    searchsorted over every row from scratch for an identical result)."""
+    """Rows whose label window closed at least `embargo_days` before `as_of`. `close_dates`: a
+    precomputed _label_close_dates(), which doesn't depend on `as_of`."""
     if close_dates is None:
         global_dates = _global_trading_dates(df)
         close_dates = _label_close_dates(df["trade_date"], global_dates, horizon_td)
@@ -81,14 +52,8 @@ def _purge_embargo_mask(df: pd.DataFrame, as_of: pd.Timestamp, horizon_td: int,
 def fit(df: pd.DataFrame, as_of: pd.Timestamp, horizon_td: int,
         embargo_days: int = DEFAULT_EMBARGO_DAYS, min_train_rows: int = 500,
         close_dates: pd.Series | None = None, **lgb_params):
-    """Fit a LightGBM regressor on the purged+embargoed training window as of
-    `as_of`. `df` needs ticker/trade_date/label (labels.forward_excess_return)
-    plus every column features.feature_columns() lists. Returns the fitted
-    model, or None if there isn't yet `min_train_rows` of usable history.
-
-    `close_dates` (default None): see _purge_embargo_mask -- walk_forward_
-    predict passes its own precomputed result through here.
-    """
+    """Fit on the purged and embargoed window as of `as_of`. `df` needs ticker, trade_date, label
+    and every column of feature_columns(). None if there are fewer than `min_train_rows`."""
     train_df = df.loc[_purge_embargo_mask(df, as_of, horizon_td, embargo_days, close_dates)]
     if len(train_df) < min_train_rows:
         return None
@@ -105,11 +70,7 @@ def fit(df: pd.DataFrame, as_of: pd.Timestamp, horizon_td: int,
 
 
 def predict(model, df: pd.DataFrame, as_of: pd.Timestamp) -> pd.Series:
-    """Predicted alpha, indexed by ticker, for every row exactly at `as_of`.
-    Empty if nothing has a row exactly at that date -- not every rebalance
-    date necessarily has a matching row for every ticker after universe
-    restriction (a ticker can qualify for a period without trading on that
-    exact calendar date, e.g. a brief halt)."""
+    """Predicted alpha by ticker for the rows dated exactly `as_of`; empty if there are none."""
     predict_df = df[df["trade_date"] == as_of]
     if predict_df.empty:
         return pd.Series(dtype=float)
@@ -121,13 +82,8 @@ def predict(model, df: pd.DataFrame, as_of: pd.Timestamp) -> pd.Series:
 def walk_forward_predict(df: pd.DataFrame, rebalance_dates, horizon_td: int,
                           embargo_days: int = DEFAULT_EMBARGO_DAYS,
                           min_train_rows: int = 500, **lgb_params) -> pd.DataFrame:
-    """Retrain (expanding window) at each date in `rebalance_dates`, predict
-    that date's cross-section. Silently skips any date without
-    `min_train_rows` of usable training history yet (too early). Returns a
-    long DataFrame[date, ticker, alpha].
-
-    Computes _label_close_dates ONCE here rather than once per rebalance date
-    inside fit -- see _purge_embargo_mask's close_dates docstring."""
+    """Retrain at each rebalance date and predict that date's cross-section. Returns a long
+    DataFrame[date, ticker, alpha]; dates without enough training history are skipped."""
     global_dates = _global_trading_dates(df)
     close_dates = _label_close_dates(df["trade_date"], global_dates, horizon_td)
     rows = []
@@ -143,21 +99,14 @@ def walk_forward_predict(df: pd.DataFrame, rebalance_dates, horizon_td: int,
 
 
 def shrink_alpha(alpha_series: pd.Series, factor: float) -> pd.Series:
-    """Shrink predicted alpha toward 0 by `factor` in [0, 1] -- 0 leaves
-    predictions untouched, 1 flattens them to nothing (pure risk-parity,
-    ignore the model). Standard fix for mean-variance "error maximization"
-    (Michaud 1989): an MVO chases whichever noisy alpha estimate happens to
-    be largest this quarter; shrinking the input toward a flat prior caps
-    how much any single noisy estimate can dominate the allocation, without
-    touching Sigma or the optimizer itself (plan Phase 1.3)."""
+    """Shrink alpha toward 0: factor 0 leaves it as is, 1 ignores the model. Keeps one noisy
+    estimate from dominating the allocation (mean-variance "error maximization", Michaud 1989)."""
     return alpha_series * (1 - factor)
 
 
 def rank_ic(predictions: pd.DataFrame, df: pd.DataFrame) -> pd.Series:
-    """Per-rebalance-date Spearman rank correlation between predicted alpha
-    and the realized label. `predictions`: [date, ticker, alpha] (e.g. from
-    walk_forward_predict). The mean of the returned Series across dates is
-    the headline out-of-sample rank-IC diagnostic (proposal §2.6)."""
+    """Spearman correlation between predicted alpha and the realized label, per rebalance date.
+    Its mean is the headline out-of-sample diagnostic."""
     merged = predictions.merge(
         df[["ticker", "trade_date", "label"]],
         left_on=["ticker", "date"], right_on=["ticker", "trade_date"], how="left",

@@ -1,54 +1,24 @@
-"""pipeline.py — orchestration + CLI for the US-equities collection pipeline
-(Phase 6 of docs/US_EQUITIES_EXPANSION_PLAN.md: full ~10,432-ticker universe).
+"""pipeline.py — orchestration + CLI for US data collection, in the shape of br/pipeline.py.
 
-Same shape as br/pipeline.py (docs/DATA_LAYER_ORGANIZATION_PLAN.md §O2):
---mode/--tickers/--dry-run over the six run_* stage functions below. Renamed
-from run_us_full_scale.py -- the exact invocation (mode name, ticker list,
-path/suffix overrides) needs to survive a restart instead of being
-reconstructed from checkpoint archaeology, as happened 2026-07-28 when this
-run was stopped mid-flight to fix 5 real bugs (item6 unit scaling, missing
-Q4 income-statement figures, universe.py's partial-quarter cache freeze,
-fds.measure_prevalence, crosswalk.py's None-response crash -- see
-docs/US_COLLECTOR_BUG_AUDIT.md).
+Prices and dividends resume from the checkpoints of `--mode` (default us_full_scale_v2); pass
+another mode for a throwaway run. Fundamentals rebuilds every priced ticker each time, so parser
+fixes reach companies already collected.
 
-Mode "us_full_scale_v2" (the default) resumes prices/dividends exactly where
-the prior run left off (real incremental checkpoints, untouched by any of the
-above fixes) -- pass --mode to run under a different, throwaway checkpoint
-namespace (e.g. for a manual smoke test) without touching that state.
-Fundamentals has no such resume by default -- collect_fundamentals_us() rebuilds
-every currently-priced ticker from scratch, which is what's needed after a
-derivation fix (item6/Q4, a CONCEPT_MAP addition) that must reach every
-already-collected company, not just new ones.
-
-Set RESUME=1 to instead pass skip_existing=True to fundamentals AND prices --
-skips a ticker outright if its output file already exists. For fundamentals,
-two real uses: resuming after a crash/kill with no derivation change since,
-and running fundamentals CONCURRENTLY with a separate `prices` run (they hit
-different services -- yfinance vs SEC EDGAR -- so there's no rate-limit
-conflict) without redoing tickers a prior pass already covered. For prices,
-this is narrower still -- a normal run always re-fetches every ticker's
-ENTIRE span on purpose (a dividend paid after collection needs its whole
-history's adj_close revisited, see collect_prices_yf's docstring), so
-RESUME=1 is only safe for resuming an interrupted FIRST-TIME backfill within
-the same short window (hours). Never use it to resume a long-running backfill
-spanning weeks/months -- that's exactly the staleness bug the full re-fetch
-design fixed.
+RESUME=1 skips tickers whose prices or fundamentals file exists. Only for resuming an interrupted
+first backfill within hours: normal price runs refetch the whole span on purpose, or later
+dividends would never adjust stored history.
 
 Usage (from project root):
     python -m src.data_collection.us.pipeline
     python -m src.data_collection.us.pipeline --steps prices dividends
     python -m src.data_collection.us.pipeline --tickers AAPL MSFT --dry-run
     RESUME=1 python -m src.data_collection.us.pipeline --steps prices fundamentals
-
-("macro" (FRED) was missing from STEPS entirely until 2026-08-12, so no run
-through this driver before that date ever collected US macro data.)
 """
 
 import argparse
 import logging
 import os
 import sys
-from datetime import datetime
 
 import pandas as pd
 
@@ -78,9 +48,7 @@ def run_macro(mode: str = MODE):
 
 
 def run_prices(tickers: list[str] | None = None, mode: str = MODE):
-    # workers=4: same value refresh.py/collect_dividends_yf already default to for this
-    # exact vendor/endpoint (empirically safe; 8 triggered a real Yahoo 429 storm) --
-    # this call used to omit it entirely, silently falling back to workers=1.
+    # 8 workers triggered Yahoo 429s
     collect_prices_yf(tickers or _all_tickers(), mode=mode, price_dir=config.US_PRICES_DIR,
                        suffix="", floor="1900-01-01", skip_existing=os.environ.get("RESUME") == "1",
                        workers=4)
@@ -100,29 +68,15 @@ def run_company_info(tickers: list[str] | None = None):
     company_info.collect_company_info(tickers or _all_tickers())
 
 
-# Dependency order: universe/macro are ticker-independent; fundamentals reads
-# back whatever prices already wrote to disk, so it must run after prices.
+# In dependency order: fundamentals reads which tickers have prices on disk.
 STEPS = {"universe": run_universe, "macro": run_macro, "prices": run_prices,
          "dividends": run_dividends, "fundamentals": run_fundamentals,
          "company_info": run_company_info}
 
-# Steps that take (tickers, mode) vs (tickers,) vs () -- explicit here because
-# the three shapes are real (macro and universe are ticker-independent by
-# construction), not an accident worth papering over with a uniform signature.
+# Steps differ in what they take: (tickers, mode), (tickers,) or nothing.
 _TICKERS_AND_MODE = {"prices", "dividends"}
 _TICKERS_ONLY = {"fundamentals", "company_info"}
 _MODE_ONLY = {"macro"}
-
-
-def setup_logging():
-    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    logfile = config.LOG_DIR / f"us-collection-{datetime.now():%Y%m%d-%H%M%S}.log"
-    logging.basicConfig(
-        level=getattr(logging, config.LOG_LEVEL, logging.INFO),
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(logfile)],
-    )
-    return log
 
 
 def run(steps: list[str], tickers: list[str] | None, mode: str, dry_run: bool = False) -> bool:
@@ -162,7 +116,7 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 
-    setup_logging()
+    config.setup_logging("us-collection")
     steps = args.steps or list(STEPS)
     tickers = [t.upper() for t in args.tickers] if args.tickers else None
 

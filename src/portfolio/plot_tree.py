@@ -1,8 +1,6 @@
 """
-plot_tree.py -- renders one tree from the alpha model (src/portfolio/alpha.py) as
-a graphviz image. n_estimators=N means the model is an ensemble of N of these
-trees added together; this shows exactly one of them so you can see what a
-single split sequence actually looks like (feature, threshold, leaf value).
+plot_tree.py -- draws one tree of the alpha model with graphviz. The model is the sum of many;
+this shows what a single sequence of splits looks like.
 
 Run: python -m src.portfolio.plot_tree [--top-n 50] [--horizon-td 21]
                                         [--rebalance-freq M] [--tree-index 0]
@@ -12,30 +10,16 @@ import argparse
 from pathlib import Path
 
 import lightgbm as lgb
-import pandas as pd
 
-from src.build_dataset.paths import OUTPUT_PATH
-from src.build_dataset.terminal_events import load_terminal_events
-from src.portfolio import alpha, universe
-from src.portfolio.features import feature_columns
-from src.portfolio.labels import forward_excess_return
+from src.portfolio import alpha
+from src.portfolio.panel import load_panel
 
 OUT_DIR = "artifacts/models"
 
 
 def main(top_n: int = 50, horizon_td: int = 21, rebalance_freq: str = "M",
          tree_index: int = 0, n_estimators: int = 50):
-    print("Loading dataset...")
-    base_cols = ["ticker", "trade_date", "adj_close", "traded_amount"]
-    all_cols = sorted(set(base_cols) | set(feature_columns(include_sector=False)))
-    df = pd.read_parquet(OUTPUT_PATH, columns=all_cols)
-
-    membership = universe.liquid_universe(df[["ticker", "trade_date", "traded_amount"]],
-                                           top_n=top_n, rebalance_freq=rebalance_freq)
-    df = universe.restrict_to_universe(df, membership)
-    df["label"] = forward_excess_return(df, horizon_td=horizon_td, terminal_events=load_terminal_events())
-
-    reb_dates = universe.rebalance_dates(membership)
+    df, _, reb_dates = load_panel(top_n, horizon_td, rebalance_freq=rebalance_freq)
     as_of = reb_dates[-1]  # latest rebalance -- the model with the most training history
     print(f"Fitting one model as of {as_of.date()} (n_estimators={n_estimators})...")
     model = alpha.fit(df, as_of, horizon_td=horizon_td, n_estimators=n_estimators)

@@ -1,9 +1,5 @@
 """
-run_baseline.py -- proposal Phase 2.3 "Done when" deliverable: runs the
-equal-weight baseline (on the point-in-time liquid universe) plus the
-BOVA11 buy-and-hold and 100%-CDI benchmarks on the REAL dataset, and prints
-the full §8 metric panel for each. Proves the harness end-to-end before any
-α/Σ/optimizer work (Phase 2.4+) gets layered on top of it.
+run_baseline.py -- equal-weight on the point-in-time liquid universe vs. BOVA11 and 100% CDI.
 
 Run: python -m src.portfolio.run_baseline [--top-n 50]
 """
@@ -12,10 +8,11 @@ import argparse
 
 import pandas as pd
 
-from src.build_dataset.paths import OUTPUT_PATH, PRICES_DIR
+from src.build_dataset.paths import OUTPUT_PATH
 from src.portfolio import universe
-from src.portfolio.backtest import buy_and_hold_curve, cdi_curve, equal_weight_fn, run_backtest
+from src.portfolio.backtest import equal_weight_fn, run_backtest
 from src.portfolio.metrics import full_report, print_report
+from src.portfolio.panel import reference_curves
 
 _NO_REBALANCE_LOG = pd.DataFrame({"turnover": [0.0]})
 
@@ -34,14 +31,8 @@ def main(top_n: int = 50):
     eq_curve, eq_log = run_backtest(prices, cdi, membership, equal_weight_fn)
     print(f"  {len(eq_curve)} daily observations, {eq_curve.index.min().date()} -> {eq_curve.index.max().date()}")
 
-    print("Loading BOVA11 benchmark...")
-    bova = pd.read_parquet(PRICES_DIR / "BOVA11.parquet", columns=["trade_date", "adj_close"])
-    bova_series = bova.set_index("trade_date")["adj_close"].reindex(eq_curve.index).ffill()
-    bova_curve = buy_and_hold_curve(bova_series)
-
-    print("Building 100% CDI curve...")
-    cdi_in_range = cdi[cdi["trade_date"].isin(eq_curve.index)]
-    cdi_only_curve = cdi_curve(cdi_in_range)
+    print("Loading BOVA11 / 100% CDI baselines...")
+    bova_curve, cdi_only_curve = reference_curves(eq_curve.index, cdi)
 
     # selic is already a loaded column (feature_columns()'s MACRO group, same
     # source the merged dataset's macro join uses) -- no need for a second file.

@@ -1,25 +1,10 @@
 #!/usr/bin/env python3
 """
-Pins DEFECT-1a and DEFECT-1b (docs/BR_DATA_RECONSTRUCTION_PLAN.md §2): two
-ways pipeline.py's ticker universe silently shrinks between "requested" and
-"actually collected", found auditing the 2026-08-23 recollection that
-regressed BR prices from 1,328 to 383 files.
-
-DEFECT-1a: run()'s prices stage only ever gets `active` (status == ATIVO in
-company_info). A ticker already collected once (a real, confirmed equity)
-but now CANCELADA/SUSPENSO -- or never resolved by CVM at all -- is dropped
-from prices every run, not just once. _recover_stale_company_info_tickers
-already exists to add such tickers back, but only when mode == "update",
-so full_scale (the mode that ran 2026-08-23) gets none of it.
-
-DEFECT-1b: br/collectors.get_all_tickers()'s regex `^[A-Z0-9]{4}[3-8]$`
-drops every suffix-11 ticker (FIIs/ETFs use it too), papered over by a
-hand-maintained KNOWN_UNIT_TICKERS = {"BOVA11", "BPAC11"} allowlist that
-was two entries out of date -- 13 real ATIVO operating-company units
-(TAEE11, SANB11, KLBN11, ...) never made it into the requested list at all.
+Which tickers a BR collection covers, and which stages run, for both entrypoints
+(br/pipeline.py and refresh.py). Every failure pinned here was silent: the run logged
+DONE while leaving tickers or tables stale.
 
 Run from project root: python tests/data_collection/test_universe_derivation.py
-or: pytest tests/data_collection/test_universe_derivation.py -v
 """
 
 import sys
@@ -31,61 +16,108 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.data_collection import config
-from src.data_collection.br import collectors, pipeline
+from src.data_collection import config, refresh
+from src.data_collection.br import pipeline
 
 
-def _write_company_info(path, rows):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows, columns=["ticker", "status"]).to_parquet(path)
-
-
-def test_full_scale_prices_include_already_collected_non_active_tickers(tmp_path, monkeypatch):
-    """DEFECT-1a. AMER3 has a price file on disk (collected once, a real
-    equity -- CLAUDE.md's documented BolsAI-registry gap) but company_info
-    now reads CANCELADA. A full_scale run must still refresh its price
-    series, the same way --mode update already does via
-    _recover_stale_company_info_tickers -- that recovery must not be
-    restricted to update mode."""
+@pytest.fixture
+def br(tmp_path, monkeypatch):
+    """Empty BR data dir with every collector mocked. `br.calls` records what ran, in
+    order; `br.disk(...)` puts tickers on disk; `br.company_info` is what that stage writes."""
     monkeypatch.setattr(config, "COMPANY_INFO_PATH", tmp_path / "company_info.parquet")
     monkeypatch.setattr(config, "PRICES_DIR", tmp_path / "prices")
-    monkeypatch.setattr(config, "BENCHMARK_TICKERS", [])
-    (tmp_path / "prices").mkdir()
-    (tmp_path / "prices" / "AMER3.parquet").touch()
-    _write_company_info(config.COMPANY_INFO_PATH, [
-        ("PETR4", "ATIVO"),
-        ("AMER3", "CANCELADA"),
-    ])
+    monkeypatch.setattr(config, "BOLSAI_API_KEY", "")
+    config.PRICES_DIR.mkdir()
 
-    with mock.patch.object(pipeline.macro, "collect_macro"), \
-         mock.patch.object(pipeline.cvm_company_info, "synthesize_company_info"), \
-         mock.patch.object(pipeline.cvm_sectors, "build_sectors"), \
-         mock.patch.object(pipeline.yf_dividends, "collect_splits_yf"), \
-         mock.patch.object(pipeline, "_collect") as collect_fn:
-        pipeline.run("full_scale", ["PETR4", "AMER3"])
+    state = mock.Mock(calls=[], company_info={"PETR4": "ATIVO", "AMER3": "CANCELADA", "GONE3": "CANCELADA"})
+    state.disk = lambda *ts: [(config.PRICES_DIR / f"{t}.parquet").touch() for t in ts]
 
-    prices_call = next(c for c in collect_fn.call_args_list if c.args[0] == "prices")
-    assert set(prices_call.args[1]) == {"PETR4", "AMER3"}
+    def record(name):
+        return lambda tickers=None, *a, **k: state.calls.append((name, tickers))
+
+    def write_company_info():
+        state.calls.append(("company_info", None))
+        pd.DataFrame(state.company_info.items(), columns=["ticker", "status"]) \
+            .to_parquet(config.COMPANY_INFO_PATH)
+
+    monkeypatch.setattr(pipeline.cvm_filing_dates, "collect_filing_dates", record("filing_dates"))
+    monkeypatch.setattr(pipeline.macro, "collect_macro", record("macro"))
+    monkeypatch.setattr(pipeline.cvm_company_info, "synthesize_company_info", write_company_info)
+    monkeypatch.setattr(pipeline.cvm_sectors, "build_sectors", record("sectors"))
+    monkeypatch.setattr(pipeline.yf_dividends, "collect_splits_yf", record("corporate_events"))
+    monkeypatch.setattr(pipeline.collect_delisted, "collect", record("delisted"))
+    monkeypatch.setattr(pipeline, "_collect", lambda name, tickers, mode: state.calls.append((name, tickers)))
+    monkeypatch.setattr(refresh, "collect_prices_yf", record("prices"))
+    return state
 
 
-def test_get_all_tickers_keeps_crosswalk_confirmed_units(tmp_path, monkeypatch):
-    """DEFECT-1b. A suffix-11 ticker is a real operating-company unit (not a
-    FII/ETF) when the FCA crosswalk resolves a CNPJ for it -- the same test
-    collect_delisted.py's candidate_tickers() already uses (reading
-    config.CVM_DIR / "fca_crosswalk.parquet" directly). get_all_tickers()
-    must use that same file, not a hand-maintained KNOWN_UNIT_TICKERS set
-    that silently drifts out of date (TAEE11/SANB11/KLBN11/... were missing)."""
-    raw = ["PETR4", "TAEE11", "HGLG11", "BOVA11"]  # HGLG11 is a real FII, must stay excluded
-    monkeypatch.setattr(collectors, "get_all_tickers_raw", lambda: raw)
-    monkeypatch.setattr(config, "CVM_DIR", tmp_path)
-    pd.DataFrame({"ticker": ["TAEE11", "PETR4"], "cnpj": ["1", "2"]}) \
-        .to_parquet(tmp_path / "fca_crosswalk.parquet")
+ENTRYPOINTS = {
+    "pipeline": lambda: pipeline.run("update"),
+    "refresh": lambda: refresh._refresh_br(set(refresh.ALL_STAGES), full=False, workers=1),
+}
 
-    result = set(collectors.get_all_tickers())
 
-    assert "TAEE11" in result
-    assert "HGLG11" not in result
+@pytest.mark.parametrize("entrypoint", ENTRYPOINTS)
+def test_prices_cover_active_on_disk_and_benchmark(br, entrypoint):
+    br.disk("AMER3")  # still trades, but its company reads CANCELADA
+    ENTRYPOINTS[entrypoint]()
+    # GONE3 is neither ATIVO nor on disk: collect_delisted's job, not a refresh's
+    assert dict(br.calls)["prices"] == ["AMER3", "BOVA11", "PETR4"]
+
+
+@pytest.mark.parametrize("entrypoint", ENTRYPOINTS)
+def test_filing_dates_refresh_before_company_info(br, entrypoint):
+    """Without it a new quarter's availability date is the statutory deadline, which is
+    lookahead for anyone who filed late."""
+    ENTRYPOINTS[entrypoint]()
+    ran = [name for name, _ in br.calls]
+    assert ran.index("filing_dates") < ran.index("company_info") < ran.index("prices")
+
+
+def test_cold_start_uses_the_company_info_it_just_built(br):
+    assert pipeline.run("update")
+    assert dict(br.calls)["prices"] == ["BOVA11", "PETR4"]
+    assert dict(br.calls)["fundamentals"] == ["PETR4"]
+
+
+@pytest.mark.parametrize("entrypoint", ENTRYPOINTS)
+def test_empty_universe_fails_instead_of_reporting_done(br, entrypoint):
+    br.company_info = {"GONE3": "CANCELADA"}
+    if entrypoint == "pipeline":
+        assert pipeline.run("update") is False
+    else:
+        with pytest.raises(SystemExit):
+            ENTRYPOINTS[entrypoint]()
+    assert "prices" not in dict(br.calls)
+
+
+def test_requested_tickers_limit_every_per_ticker_stage(br):
+    br.disk("AMER3", "PETR4")
+    assert pipeline.run("full_scale", ["AMER3"])
+    assert dict(br.calls)["prices"] == ["AMER3", "BOVA11"]
+    assert dict(br.calls)["fundamentals"] == []
+
+
+@pytest.mark.parametrize("mode, key, requested, expected", [
+    ("full_scale", "sk_x", None, True),
+    ("full_scale", "", None, False),
+    ("full_scale", "sk_x", ["PETR4"], False),
+    ("update", "sk_x", None, False),
+])
+def test_paid_delisted_backfill_only_on_keyed_whole_universe_full_scale(
+        br, monkeypatch, mode, key, requested, expected):
+    monkeypatch.setattr(config, "BOLSAI_API_KEY", key)
+    assert pipeline.run(mode, requested)
+    ran = [name for name, _ in br.calls]
+    assert ("delisted" in ran) is expected
+    if expected:
+        assert ran.index("prices") < ran.index("delisted") < ran.index("fundamentals")
+
+
+def test_steps_run_only_what_was_asked(br):
+    assert pipeline.run("update", steps=("company_info", "filing_dates"))
+    assert [name for name, _ in br.calls] == ["filing_dates", "company_info"]
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+    raise SystemExit(pytest.main([__file__]))

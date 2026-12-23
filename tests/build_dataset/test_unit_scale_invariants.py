@@ -1,4 +1,4 @@
-"""§1 guard from docs/DATA_LAYER_CORRECTNESS_PLAN.md, rewritten 2026-08-23:
+"""§1 guard from docs/archive/DATA_LAYER_CORRECTNESS_PLAN.md, rewritten 2026-08-23:
 money must be in one scale (full currency units, never thousands), every
 price-linear valuation ratio must be anchored to the SAME close it is divided
 by, and every ratio column must keep its declared percent-vs-fraction

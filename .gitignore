@@ -54,10 +54,9 @@ artifacts/logs/
 data/processed/*
 !data/processed/README.md
 
-# US-market raw data (docs/US_EQUITIES_EXPANSION_PLAN.md) -- unlike BR's data/raw,
-# this is too large to git-track (full universe + deep history); fully regenerable
-# via src/data_collection/{fred_collectors.py,yf_collectors.py,sec/}.
-data/raw/us/
+# Raw collected data, both markets. BR's last tracked state is the git tag
+# data-br-2026-08-26 (delisted tickers in it are NOT recoverable from free sources).
+data/raw/
 
 artifacts/models/
 artifacts/reports/
@@ -66,3 +65,7 @@ artifacts/backtests/
 # Local engineering roadmap (never track)
 TODO.md
 TODO.local.md
+
+# graphify: regenerable extraction cache
+graphify-out/cache/
+graphify-out/20*/

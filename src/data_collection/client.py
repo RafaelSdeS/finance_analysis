@@ -68,13 +68,8 @@ def get_json(client: httpx.Client, path: str, params: dict | None = None) -> dic
 
 
 def get_text(client: httpx.Client, path: str, params: dict | None = None) -> str:
-    """GET with backoff retry, returning raw text (CSV/HTML) instead of JSON.
-
-    Separate from get_json rather than a shared refactor: get_json's retry-on-
-    empty-body branch is BCB-specific behavior that must not change, and a
-    body-agnostic merge would risk it. Small, deliberate duplication of the
-    retry loop instead.
-    """
+    """GET with retry, returning text (CSV/HTML). Separate from get_json, whose retry on an empty
+    body is specific to BCB."""
     last_err = None
     for attempt in range(config.MAX_RETRIES):
         try:

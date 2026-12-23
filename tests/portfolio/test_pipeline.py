@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -20,7 +21,6 @@ sys.path.insert(0, str(ROOT))
 from src.portfolio.backtest import run_backtest  # noqa: E402
 from src.portfolio.pipeline import make_full_weights_fn, scaled_sigma  # noqa: E402
 from src.portfolio.risk import shrinkage_cov  # noqa: E402
-from tests.test_utils import print_check, print_header, print_section_end  # noqa: E402
 
 
 def _synthetic_prices(n_days=400, n_tickers=5, seed=0):
@@ -35,9 +35,7 @@ def _synthetic_prices(n_days=400, n_tickers=5, seed=0):
     return pd.DataFrame(rows), dates, tickers
 
 
-def main():
-    print_header("test_pipeline")
-    passed = failed = 0
+def test_pipeline():
 
     prices_df, dates, tickers = _synthetic_prices()
     price_wide = prices_df.pivot(index="trade_date", columns="ticker", values="adj_close")
@@ -54,19 +52,17 @@ def main():
     # --- fallback: no alpha prediction yet -> equal weight
     w = weights_fn(reb_dates[0], set(tickers), {"prev_weights": {}})
     equal_ok = all(np.isclose(v, 1 / len(tickers)) for v in w.values()) and len(w) == len(tickers)
-    print_check("falls back to equal-weight when no alpha prediction exists yet", bool(equal_ok))
-    passed, failed = passed + equal_ok, failed + (not equal_ok)
+    assert equal_ok, "falls back to equal-weight when no alpha prediction exists yet"
 
     # --- with alpha + enough sigma history: feasible, sums to <=1 (ex-cash residual)
     w2 = weights_fn(reb_dates[2], set(tickers), {"prev_weights": {}})
     feasible_ok = all(v >= -1e-9 for v in w2.values()) and sum(w2.values()) <= 1 + 1e-3
-    print_check("with alpha + sigma available, weights are feasible (>=0, sum<=1)", bool(feasible_ok))
-    passed, failed = passed + feasible_ok, failed + (not feasible_ok)
+    assert feasible_ok, "with alpha + sigma available, weights are feasible (>=0, sum<=1)"
 
     tilts_toward_e_ok = w2.get("E", 0) >= w2.get("A", 0)
-    print_check("tilts toward the ticker with the highest supplied alpha (E > A)",
-                bool(tilts_toward_e_ok), f"w={ {k: round(v, 4) for k, v in w2.items()} }")
-    passed, failed = passed + tilts_toward_e_ok, failed + (not tilts_toward_e_ok)
+    assert tilts_toward_e_ok, (
+        "tilts toward the ticker with the highest supplied alpha (E > A)"
+        f" -- w={ {k: round(v, 4) for k, v in w2.items()} }")
 
     # --- Phase 1.3: shrink_factor pulls the allocation toward the
     # equal-weight/risk-parity solution as it goes to 1 (alpha zeroed out ->
@@ -77,9 +73,9 @@ def main():
     spread_unshrunk = w2.get("E", 0) - w2.get("A", 0)
     spread_shrunk = w_shrunk.get("E", 0) - w_shrunk.get("A", 0)
     shrink_ok = spread_shrunk < spread_unshrunk
-    print_check("shrink_factor=1.0 narrows the E-vs-A tilt vs shrink_factor=0.0 (default)",
-                bool(shrink_ok), f"unshrunk spread={spread_unshrunk:.4f}, shrunk spread={spread_shrunk:.4f}")
-    passed, failed = passed + shrink_ok, failed + (not shrink_ok)
+    assert shrink_ok, (
+        "shrink_factor=1.0 narrows the E-vs-A tilt vs shrink_factor=0.0 (default)"
+        f" -- unshrunk spread={spread_unshrunk:.4f}, shrunk spread={spread_shrunk:.4f}")
 
     # --- regression: Sigma must be scaled to the same horizon as alpha, not
     # left as a raw daily covariance (found empirically 2026-07-24 -- an
@@ -100,14 +96,10 @@ def main():
     sigma_h252 = scaled_sigma(price_wide, as_of, tickers, sigma_window=100, horizon_td=252)
 
     unscaled_matches_raw_ok = np.allclose(sigma_h1.to_numpy(), expected_daily_sigma.to_numpy())
-    print_check("horizon_td=1 reproduces the raw daily shrinkage_cov exactly (sanity)",
-                bool(unscaled_matches_raw_ok))
-    passed, failed = passed + unscaled_matches_raw_ok, failed + (not unscaled_matches_raw_ok)
+    assert unscaled_matches_raw_ok, "horizon_td=1 reproduces the raw daily shrinkage_cov exactly (sanity)"
 
     scaling_ok = np.allclose(sigma_h252.to_numpy(), expected_daily_sigma.to_numpy() * 252)
-    print_check("scaled_sigma(horizon_td=252) is exactly 252x the raw daily covariance",
-                bool(scaling_ok))
-    passed, failed = passed + scaling_ok, failed + (not scaling_ok)
+    assert scaling_ok, "scaled_sigma(horizon_td=252) is exactly 252x the raw daily covariance"
 
     # --- fallback: no trailing return history at all yet (the very first day
     # of history -- pct_change() has nothing to compute from). Give this date
@@ -117,9 +109,9 @@ def main():
     weights_fn_day0 = make_full_weights_fn(alpha_by_date_with_day0, price_wide, sigma_window=100, c1=0.001)
     w3 = weights_fn_day0(dates[0], set(tickers), {"prev_weights": {}})
     no_history_ok = all(np.isclose(v, 1 / len(tickers)) for v in w3.values())
-    print_check("falls back to equal-weight when there's no trailing return history yet",
-                bool(no_history_ok), f"w={ {k: round(v, 4) for k, v in w3.items()} }")
-    passed, failed = passed + no_history_ok, failed + (not no_history_ok)
+    assert no_history_ok, (
+        "falls back to equal-weight when there's no trailing return history yet"
+        f" -- w={ {k: round(v, 4) for k, v in w3.items()} }")
 
     # --- end-to-end through the real backtest harness. Membership needs a
     # period boundary at each of our chosen reb_dates -- rebalance_dates()
@@ -132,13 +124,10 @@ def main():
     cdi_df = pd.DataFrame({"trade_date": dates, "cdi": 0.02})
     curve, log = run_backtest(prices_df, cdi_df, membership, weights_fn, one_way_cost=0.001)
     e2e_ok = curve.notna().all() and len(log) == len(reb_dates)
-    print_check("runs end-to-end through run_backtest with no NaN in the equity curve",
-                bool(e2e_ok), f"{len(curve)} daily obs, final value={curve.iloc[-1]:.4f}")
-    passed, failed = passed + e2e_ok, failed + (not e2e_ok)
-
-    print_section_end(passed, failed)
-    return failed == 0
+    assert e2e_ok, (
+        "runs end-to-end through run_backtest with no NaN in the equity curve"
+        f" -- {len(curve)} daily obs, final value={curve.iloc[-1]:.4f}")
 
 
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    raise SystemExit(pytest.main([__file__]))

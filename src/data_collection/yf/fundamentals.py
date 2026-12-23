@@ -1,9 +1,7 @@
-"""
-yf/fundamentals.py — yfinance quarterly fundamentals collector.
+"""yf/fundamentals.py -- yfinance quarterly fundamentals collector.
 
-Split out of yf_collectors.py (docs/DATA_LAYER_ORGANIZATION_PLAN.md §O3).
-Not the default BR fundamentals source (CVM is -- see CLAUDE.md's "Data
-sources & limits"); kept importable behind a DATA_SOURCE flip.
+Not the BR default: CVM is, because yfinance's BR levels are wrong (see CLAUDE.md in
+data_collection/). Reachable by flipping config.DATA_SOURCE.
 """
 
 import logging
@@ -109,7 +107,7 @@ def collect_fundamentals_yf(tickers: list[str], mode: str, workers: int = 1):
                 base["net_debt"] = base["total_debt"] - base["cash"]
                 # yfinance figures are already full BRL (§1: DATA_LAYER_CORRECTNESS_PLAN.md) --
                 # unlike the BolsAI/CVM path, no thousands->units crossing needed here.
-                row = {**base, **compute_ratios(base, unit_scale=1)}
+                row = {**base, **compute_ratios(base)}
                 row.pop("cost_of_revenue", None)  # not part of the on-disk schema
                 rows.append(row)
 

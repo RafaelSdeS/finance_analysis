@@ -16,13 +16,13 @@ import tempfile
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from src.build_dataset.continuity import apply_ticker_continuity  # noqa: E402
-from test_utils import print_check  # noqa: E402
 
 
 def _prices(ticker, dates, close, volume=None):
@@ -81,8 +81,6 @@ def test_rename_splice():
     assert list(new_p["volume"]) == [1000, 1100, 1300, 1400], "rename must not rescale volume"
     new_f = f[f["ticker"] == "NEW3"]
     assert len(new_f) == 2, "rename splices fundamentals too"
-    print_check("rename splice", True)
-    return True
 
 
 def test_merger_splice():
@@ -114,8 +112,6 @@ def test_merger_splice():
     f_srv = f[f["ticker"] == "SRV3"]
     assert len(f_srv) == 1 and f_srv.iloc[0]["net_income"] == 700.0, \
         "acquired entity's fundamentals must be dropped, survivor's kept"
-    print_check("merger splice", True)
-    return True
 
 
 def test_adj_close_reconciliation():
@@ -142,8 +138,6 @@ def test_adj_close_reconciliation():
     assert abs(new_p.iloc[0]["adj_close"] - 10.0 * 0.2625) < 1e-9, new_p.iloc[0]["adj_close"]
     assert new_p.iloc[1]["adj_close"] == 20.0 * 0.2625, "old ticker's every adj_close row rescaled"
     assert new_p.iloc[2]["adj_close"] == 5.25, "new ticker's own rows untouched"
-    print_check("adj_close basis reconciliation", True)
-    return True
 
 
 def test_adj_close_reconciliation_skips_within_tolerance():
@@ -162,8 +156,6 @@ def test_adj_close_reconciliation_skips_within_tolerance():
     p, _ = apply_ticker_continuity(prices, fund, path=path)
     new_p = p[p["ticker"] == "NEW3"].sort_values("trade_date")
     assert new_p.iloc[1]["adj_close"] == 20.0, "within-tolerance mismatch must not be rescaled"
-    print_check("adj_close reconciliation skips within-tolerance mismatch", True)
-    return True
 
 
 def test_duplicate_guard():
@@ -178,14 +170,8 @@ def test_duplicate_guard():
         {"old": "LEGA3", "new": "SRV3", "date": "2021-02-01", "type": "merger", "ratio": 1.0},
         {"old": "LEGB3", "new": "SRV3", "date": "2021-02-01", "type": "merger", "ratio": 1.0},
     ])
-    try:
+    with pytest.raises(ValueError, match="duplicate"):
         apply_ticker_continuity(prices, fund, path=path)
-    except ValueError as e:
-        assert "duplicate" in str(e), e
-        print_check("duplicate guard", True)
-        return True
-    print_check("duplicate guard: bad map did not raise", False)
-    return False
 
 
 def test_old_last_date_drops_dead_stub_rows():
@@ -209,17 +195,14 @@ def test_old_last_date_drops_dead_stub_rows():
     new_p = p[p["ticker"] == "NEW3"].sort_values("trade_date")
     assert len(new_p) == 3, new_p  # OLD3's 01-04 + NEW3's own 2 rows; stub dropped, not relabeled
     assert list(new_p["close"]) == [10.0, 10.5, 10.6], "dead-stub rows (0.63, 0.77) must be dropped, not spliced"
-    print_check("old_last_date drops dead-stub rows", True)
-    return True
 
 
-def test_missing_map_is_noop():
+def test_missing_map_raises():
+    # A silent no-op here ships a dataset with every rename left unspliced.
     prices = _prices("PETR4", ["2021-01-04"], [30.0])
     fund = _fund("PETR4", ["2020-12-31"], [1.0])
-    p, f = apply_ticker_continuity(prices, fund, path=Path("/nonexistent/map.json"))
-    assert len(p) == 1 and len(f) == 1
-    print_check("missing map no-op", True)
-    return True
+    with pytest.raises(FileNotFoundError):
+        apply_ticker_continuity(prices, fund, path=Path("/nonexistent/map.json"))
 
 
 def test_vendor_alias_rename_drops_duplicate():
@@ -240,8 +223,6 @@ def test_vendor_alias_rename_drops_duplicate():
     assert len(new_p) == 3, f"expected 3 rows (no dupes), got {len(new_p)}"
     assert list(new_p["close"]) == [10.0, 11.0, 12.0]
     assert not new_p.duplicated("trade_date").any(), "no duplicate dates after alias consolidation"
-    print_check("vendor alias rename drops duplicate", True)
-    return True
 
 
 def test_keep_separate_ignores_merger():
@@ -262,14 +243,7 @@ def test_keep_separate_ignores_merger():
     assert len(acq) == 2 and acq.iloc[0]["close"] == 20.0, "ACQ3 untouched"
     assert len(srv) == 3 and srv.iloc[0]["close"] == 10.0, "SRV3 untouched"
     assert not acq.duplicated("trade_date").any() and not srv.duplicated("trade_date").any()
-    print_check("keep_separate ignores parallel-trading merger", True)
-    return True
 
 
 if __name__ == "__main__":
-    ok = (test_rename_splice() & test_merger_splice()
-          & test_adj_close_reconciliation() & test_adj_close_reconciliation_skips_within_tolerance()
-          & test_old_last_date_drops_dead_stub_rows()
-          & test_duplicate_guard() & test_missing_map_is_noop()
-          & test_vendor_alias_rename_drops_duplicate() & test_keep_separate_ignores_merger())
-    sys.exit(0 if ok else 1)
+    raise SystemExit(pytest.main([__file__]))

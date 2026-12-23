@@ -1,21 +1,9 @@
 """
-features.py -- the §4.4-E "keep" feature partition from
-docs/PORTFOLIO_ARCHITECTURE_PROPOSAL.md, as a literal list. Verified
-column-by-column against the real data/processed/ml_dataset.parquet schema
-and manifest.LOOKAHEAD_TAINTED_COLS: 119 real columns total (118 numeric +
-`sector`), none of them identifiers, lookahead-tainted, or non-stationary
-raw price/volume/currency levels (§4.4 A/B/C/D).
+features.py -- the model's feature list, as literal columns. Excludes identifiers, columns with
+lookahead (manifest.LOOKAHEAD_TAINTED_COLS) and non-stationary levels such as raw prices and
+currency amounts; docs/archive/PORTFOLIO_ARCHITECTURE_PROPOSAL.md §4.4 has the reasoning.
 
-[2026-08-20] `cagr_revenue_5y`/`cagr_earnings_5y` (bare, pre-fill columns)
-dropped: they no longer exist in the built dataset -- only the
-BolsAI-or-backfilled `..._final` columns do (same root cause as
-scale_features.py's RATIO_COLUMNS fix). Count was 121/120 as of 2026-07-24;
-this list quietly stopped matching real data before this fix.
-
-`sector` is kept separate (not in the numeric groups): it's a static
-low-cardinality categorical, verified absent from
-`manifest.LOOKAHEAD_TAINTED_COLS` (see proposal §4.4.B correction), usable
-for grouping/one-hot but not as a plain numeric feature.
+`sector` is separate: it is a categorical, not a numeric feature.
 """
 
 from src.build_dataset.manifest import LOOKAHEAD_TAINTED_COLS
@@ -68,7 +56,7 @@ DIVIDENDS = [
     "payout_ratio", "dividend_coverage_ratio", "has_dividends",
 ]
 # earnings_yield_vs_selic (Valuation) and excess_return/real_return (Momentum) are also
-# primary regime signals per proposal §4.1 -- not repeated here, already counted above.
+# the main regime signals, already counted above
 MACRO = ["selic_trend_20d", "selic", "cdi", "ipca", "ipca_daily_equiv"]
 INFO_AGE_FLAGS = [
     "filing_lag_days", "days_since_fundamental", "n_quarters_available", "has_fundamentals",

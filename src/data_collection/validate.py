@@ -1,9 +1,6 @@
 """
-validate.py — lightweight per-collector data quality gate (runs before write).
-
-This is the *schema/sanity* gate, distinct from the cross-source check in
-tests/data_collection/validate_vs_yfinance.py (the validation STAGE). Returns a
-ValidationResult; collectors refuse to save on errors, log on warnings.
+validate.py — schema and sanity gate each collector runs before writing. Errors block the save,
+warnings are logged. The cross-source check is tests/data_collection/validate_vs_yfinance.py.
 """
 
 from dataclasses import dataclass, field
@@ -22,8 +19,7 @@ DIVIDEND_COLS = ["ticker", "ex_date", "payment_date", "type", "value_per_share",
 
 CORP_EVENT_COLS = ["ticker", "date", "type", "ratio_from", "ratio_to", "factor"]
 
-# validate_prices: a same-ticker adj_close ratio beyond this in a single day is
-# treated as implausible price action (see validate_prices docstring comment).
+# A larger single-day adj_close ratio is more likely an error than a real move.
 MAX_PLAUSIBLE_DAILY_MOVE = 50
 
 
@@ -53,13 +49,8 @@ def _common(df: pd.DataFrame, date_col: str, required: list[str]) -> ValidationR
     future = df[df[date_col] > pd.Timestamp.now() + pd.Timedelta(days=2)]
     if not future.empty:
         r.error(f"{len(future)} rows with future {date_col}")
-    # A duplicated date is never legitimate for the SAME ticker (one
-    # bar/filing/dividend-record per date) -- measured 0 occurrences across
-    # all of data/raw/br/{prices,fundamentals,dividends} (2026-08-16).
-    # Scoped to (ticker, date_col), not date_col alone: corporate_events.parquet
-    # is a single multi-ticker file where two different companies legitimately
-    # share a date (measured 255 real cross-ticker collisions, 0 same-ticker) --
-    # a bare date_col check would treat that as corruption and refuse the write.
+    # Duplicates are per ticker: in corporate_events, a single multi-ticker file, different
+    # companies legitimately share a date.
     dup_subset = ["ticker", date_col] if "ticker" in df.columns else [date_col]
     dupes = df.duplicated(subset=dup_subset)
     if dupes.any():
@@ -71,22 +62,9 @@ def validate_prices(df: pd.DataFrame) -> ValidationResult:
     r = _common(df, "trade_date", PRICE_COLS)
     if not r.passed:
         return r
-    # Raw OHLC NaN is the BOVA11/CAMB3 failure mode (2026-08-16 finding): every
-    # other check here is a comparison, and NaN compares False in pandas, so a
-    # NaN bar silently passed close<=0/bracket checks. Measured real BR data:
-    # NaN here is ~0% (2 rows in 2.29M) -- a real defect, not a vendor norm.
-    # adj_* is deliberately NOT included: ~0.01% NaN there is the documented
-    # 2-decimal-precision underflow on deep-history microcaps (CLAUDE.md) --
-    # an error here would refuse to (re-)collect known-quarantined tickers.
-    # [§2a, DATA_LAYER_CORRECTNESS_PLAN.md, 2026-08-20] This file predates
-    # Stage 2's adj_close_precision_degraded flag by construction (it's a raw
-    # collector validator; the flag is computed later in features.py), so it
-    # can never check that flag directly -- and until 2026-08-20 the flag
-    # itself couldn't fire on NaN/zero adj_close either (near_floor requires
-    # adj_close > 0), so "already flagged downstream" was false for exactly
-    # the rows this check would have caught. The flag now covers isna()/<=0
-    # too, so the claim holds again -- but that's a property of features.py,
-    # not something this validator enforces or can see.
+    # NaN has to be checked explicitly: every check below is a comparison, and NaN compares
+    # False. adj_* NaN is allowed, since deep-history microcaps underflow the 2-decimal prices
+    # (features.py flags those rows).
     raw_ohlc = ["open", "high", "low", "close"]
     nan_ohlc = df[raw_ohlc].isna().any(axis=1)
     if nan_ohlc.any():
@@ -105,23 +83,19 @@ def validate_prices(df: pd.DataFrame) -> ValidationResult:
         bad_hl = df[high_c] < df[low_c]
         if bad_hl.any():
             r.error(f"{bad_hl.sum()} rows with {high_c} < {low_c}")
-        eps = 1e-6  # float noise from independent adj_* computations, not a real violation
+        eps = 1e-6  # float noise
         bracket_violation = (
             (df[open_c] < df[low_c] - eps) | (df[open_c] > df[high_c] + eps)
             | (df[close_c] < df[low_c] - eps) | (df[close_c] > df[high_c] + eps)
         )
         if bracket_violation.any():
             r.error(f"{bracket_violation.sum()} rows with {open_c}/{close_c} outside [{low_c}, {high_c}]")
-    # daily gaps > 5 calendar days that aren't a weekend straddle → flag, don't fail
+    # may be holidays or halts, so only a warning
     gaps = df.sort_values("trade_date")["trade_date"].diff().dt.days
     if (gaps > 5).sum() > 0:
         r.warn(f"{(gaps > 5).sum()} gaps > 5 days (holidays/halts?)")
-    # Single-day adj_close move beyond MAX_PLAUSIBLE_DAILY_MOVE (either direction):
-    # adj_close is supposed to already be split-adjusted, so a jump this large is
-    # far more likely a scale/decimal error (e.g. a stray 1000x) or an unrepaired
-    # split (see repair.py) than real single-day price action -- even the largest
-    # real reverse splits stay well under this bound. Warn, don't fail: a genuine
-    # rare large reverse split does happen and shouldn't block collection.
+    # Probably an unrepaired split or a scale error, but a real large reverse split can happen,
+    # so only a warning.
     adj_close = df.sort_values("trade_date")["adj_close"]
     ratio = (adj_close / adj_close.shift()).abs()
     extreme = ratio[(ratio > MAX_PLAUSIBLE_DAILY_MOVE) | (ratio < 1 / MAX_PLAUSIBLE_DAILY_MOVE)]
@@ -135,9 +109,8 @@ def validate_fundamentals(df: pd.DataFrame) -> ValidationResult:
     r = _common(df, "reference_date", FUND_COLS)
     if not r.passed:
         return r
-    # CAGR nulls are expected in the first ~20 quarters (need 5y history) AND in
-    # any quarter whose 5y-ago base earnings were negative (CAGR undefined).
-    # Only flag if the LATE null rate is implausibly high (>50%) → possible data issue.
+    # Nulls are normal early on (5y of history needed) and after a negative base year; only a
+    # high rate later suggests a data problem.
     if "cagr_earnings_5y" in df.columns:
         late = df.sort_values("reference_date").iloc[20:]
         if len(late):
@@ -148,19 +121,9 @@ def validate_fundamentals(df: pd.DataFrame) -> ValidationResult:
 
 
 def validate_us_fundamentals(df: pd.DataFrame) -> ValidationResult:
-    """Sanity gate for SEC fundamentals (combined xbrl/ex27/item6 tiers).
-
-    collect_fundamentals_us writes df.to_parquet() directly, unlike every
-    other collector, which all go through _merge_save()'s validate-then-write
-    (found auditing the US pipeline, 2026-07-30 -- SEC fundamentals had never
-    been through any automated schema/sanity gate). Row-level anomalies here
-    are warned, not blocked: build_company_fundamentals() rebuilds a
-    company's entire multi-decade history in one shot each run, so refusing
-    the whole write over one bad historical row (BR's all-or-nothing gate,
-    fine for an incremental batch) would cost far more good data than it
-    protects. Schema differs from BR's FUND_COLS (keyed on `end`, no
-    `ticker`/`reference_date` columns), so this doesn't reuse validate_fundamentals.
-    """
+    """Gate for SEC fundamentals (keyed on `end`, no `ticker` column). Row anomalies only warn:
+    each run rebuilds a company's whole history, so blocking the write over one bad row would
+    lose far more than it protects."""
     r = ValidationResult()
     if df.empty:
         r.error("empty dataframe")
@@ -179,11 +142,8 @@ def validate_us_fundamentals(df: pd.DataFrame) -> ValidationResult:
     if "end" in df.columns and df["end"].duplicated().any():
         r.warn(f"{df['end'].duplicated().sum()} duplicate 'end' period(s)")
 
-    # Unit-invariant accounting identities -- hold regardless of whether a
-    # filing was parsed in units/thousands/millions, so a violation means a
-    # wrong row or inconsistent per-item scaling, not a mis-detected units
-    # caption. Cheap (no thresholds to tune) and would have caught the
-    # fundamentals._FLOORS cases (CVBF, BPOP) automatically. 2026-08-01 audit.
+    # Accounting identities hold in any unit, so a violation means a wrong row or inconsistent
+    # scaling between items.
     def _identity_warn(mask, label):
         if mask.any():
             r.warn(f"{int(mask.sum())} row(s) with {label}")
@@ -196,10 +156,6 @@ def validate_us_fundamentals(df: pd.DataFrame) -> ValidationResult:
     if {"current_assets", "total_assets"} <= set(cols):
         _identity_warn(df["current_assets"] > df["total_assets"], "current_assets > total_assets")
 
-    # period_months/flows_derived/flows_defined visibility -- see
-    # docs/US_QUARTERLY_BACKFILL_PLAN.md. Warn-only: a missing/odd value here
-    # is informative (e.g. an old build predating this schema, or a fiscal
-    # year item6 couldn't derive a Q4 for), never a reason to block the write.
     if "period_months" in cols:
         bad = ~df["period_months"].isin([3, 6, 9, 12]) & df["period_months"].notna()
         if bad.any():

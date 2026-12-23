@@ -6,17 +6,6 @@ without it, a dividend paid after one quarter's fetch would permanently fail
 to propagate back into that quarter's already-stored adj_close -- one silent,
 cumulative discontinuity per update, forever).
 
-Moved here verbatim from yf_collectors._demo() (2026-08-19, before the yf/
-package split -- see docs/DATA_LAYER_ORGANIZATION_PLAN.md §O3). It had grown to
-462 lines -- a third of the module -- which is well past the size where an
-inline `_demo()` self-check pays for itself; production code should not ship
-its own test suite. The `_demo()` convention still stands for genuinely small
-checks (see storage.py, ~30 lines).
-
-Kept as ONE function rather than split into 23 `test_*` functions: the blocks
-share local setup (tmpdir, mock scaffolding) and splitting them is a rewrite,
-not a move. Split it if a specific block ever needs to run in isolation.
-
 Run from project root: python tests/data_collection/test_yf_collectors.py
 """
 
@@ -25,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 import yfinance as yf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -43,14 +33,12 @@ from src.data_collection.yf._common import (  # noqa: E402
 )
 from src.data_collection.yf.dividends import collect_dividends_yf  # noqa: E402
 from src.data_collection.yf.prices import (  # noqa: E402
-    _MAX_FLAT_RUN_FRACTION,
     _drop_incomplete_today,
     _fetch_and_shape_prices,
-    _flat_run_fraction,
 )
 
 
-def main():
+def test_yf_collectors():
     r = {
         "net_income": 100.0, "equity": 500.0, "net_revenue": 1000.0,
         "total_assets": 2000.0, "total_debt": 300.0, "ebitda": 200.0, "ebit": 150.0,
@@ -308,61 +296,6 @@ def main():
     assert post["close"] == 10.0, "split day itself and rows after it must be untouched"
     print("_fetch_and_shape_prices split-boundary fix via Stock Splits column: OK")
 
-    # _flat_run_fraction must flag yfinance's coverage-padding signature
-    # (mostly one repeated value) and pass real, varying data through clean.
-    stale = pd.Series([5.0] * 100)
-    assert abs(_flat_run_fraction(stale) - 0.9) < 1e-9  # 90 of 100 cross the >=10-run threshold
-    varying = pd.Series([1.0, 2.0, 3.0, 2.0, 4.0, 1.0, 5.0, 2.0, 3.0, 6.0])
-    assert _flat_run_fraction(varying) == 0.0  # no repeat ever forms a run at all
-    mixed = pd.Series([5.0] * 100 + list(range(1, 11)))  # 100 flat + 10 varying
-    assert abs(_flat_run_fraction(mixed) - (90 / 110)) < 1e-9
-    assert _flat_run_fraction(stale) > _MAX_FLAT_RUN_FRACTION  # would trip the guard
-    assert _flat_run_fraction(varying) < _MAX_FLAT_RUN_FRACTION  # would NOT trip the guard
-    print("_flat_run_fraction: OK")
-
-    # backfill_price_gap must never let a yfinance row replace an existing
-    # on-disk row, even if the fetch window overlaps real data at the edges —
-    # only genuinely-missing dates may be written. No network: monkeypatch
-    # _fetch_and_shape_prices to return a synthetic fetch spanning both a
-    # pre-existing date (should be dropped) and two real gap dates (should
-    # be kept).
-    import src.data_collection.yf.prices as _mod
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "GAPTEST.parquet"
-        existing = pd.DataFrame({
-            "ticker": "GAPTEST",
-            "trade_date": pd.to_datetime(["2002-01-01", "2002-01-10"]),
-            "open": [1.0, 1.0], "high": [1.0, 1.0], "low": [1.0, 1.0], "close": [1.0, 1.0],
-            "adj_open": [1.0, 1.0], "adj_high": [1.0, 1.0], "adj_low": [1.0, 1.0], "adj_close": [1.0, 1.0],
-            "volume": [100, 100], "volume_adjusted": [100, 100], "traded_amount": [100.0, 100.0],
-            "num_trades": [10.0, 10.0],
-        })
-        existing.to_parquet(path)
-        _orig_prices_dir = config.PRICES_DIR
-        config.PRICES_DIR = Path(tmp)  # redirect for this check only
-
-        fetched = pd.DataFrame({
-            "ticker": "GAPTEST",
-            "trade_date": pd.to_datetime(["2002-01-01", "2002-01-05", "2002-01-08"]),
-            "open": [999.0, 2.0, 3.0], "high": [999.0, 2.0, 3.0],
-            "low": [999.0, 2.0, 3.0], "close": [999.0, 2.0, 3.0],
-            "adj_open": [999.0, 2.0, 3.0], "adj_high": [999.0, 2.0, 3.0],
-            "adj_low": [999.0, 2.0, 3.0], "adj_close": [999.0, 2.0, 3.0],
-            "volume": [1, 1, 1], "volume_adjusted": [1, 1, 1], "traded_amount": [1.0, 1.0, 1.0],
-            "num_trades": [np.nan, np.nan, np.nan],
-        })
-        _orig = _mod._fetch_and_shape_prices
-        _mod._fetch_and_shape_prices = lambda ticker, fetch_start: fetched
-        try:
-            saved = _mod.backfill_price_gap("GAPTEST", "2002-01-01", "2002-01-10")
-        finally:
-            _mod._fetch_and_shape_prices = _orig
-            config.PRICES_DIR = _orig_prices_dir
-        assert len(saved) == 4  # 2 original + 2 new gap-fill dates (01-05, 01-08)
-        assert saved.loc[saved["trade_date"] == "2002-01-01", "close"].iloc[0] == 1.0  # NOT overwritten by the 999.0 fetch row
-        assert set(saved["trade_date"].dt.strftime("%Y-%m-%d")) == {"2002-01-01", "2002-01-05", "2002-01-08", "2002-01-10"}
-    print("backfill_price_gap: OK")
-
     # US-market support: suffix/floor overrides default to the BR globals
     # (empty-string args must NOT fall back — only None means "use the default").
     assert _yf_symbol("PETR4") == "PETR4.SA"
@@ -512,7 +445,5 @@ def main():
     print("collect_dividends_yf checked_through fallback: OK")
 
 
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit(pytest.main([__file__]))

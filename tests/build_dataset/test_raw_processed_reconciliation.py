@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from src.build_dataset.paths import CONTINUITY_PATH, OUTPUT_PATH, PRICES_DIR  # noqa: E402
 from src.build_dataset.quality_filters import STALE_TICKER_DAYS  # noqa: E402
 from src.build_dataset.terminal_events import _dead_tickers, find_rename_candidates  # noqa: E402
-from src.data_collection.cvm.delistings import build_delist_events  # noqa: E402
+from src.data_collection.cvm.delistings import OUTPUT_PATH as DELIST_EVENTS_PATH  # noqa: E402
 from test_utils import print_header, print_check, print_separator  # noqa: E402
 
 TERMINAL_EVENTS_PATH = ROOT / "data/processed/terminal_events.parquet"
@@ -116,7 +116,7 @@ def check_terminal_events_coverage(df: pd.DataFrame) -> list[tuple[str, bool, st
         if TERMINAL_EVENTS_PATH.exists() else set()
     )
 
-    delist_events = build_delist_events()
+    delist_events = pd.read_parquet(DELIST_EVENTS_PATH)
     rename_candidates = find_rename_candidates(df, delist_events)
     flagged = set(rename_candidates["ticker_old"]) if len(rename_candidates) else set()
 

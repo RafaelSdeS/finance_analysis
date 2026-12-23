@@ -1,39 +1,19 @@
-"""sec/fds.py — EX-27 "Financial Data Schedule" parser (1994-2001 tier).
+"""sec/fds.py — EX-27 "Financial Data Schedule" parser (1995-2000 tier).
 
-Structured tag-value financials the SEC required inside pre-XBRL filings,
-eliminated in 2001 (File No. S7-05-00). Real prevalence, measured against a
-224-filing random sample across 1994-2001 (2026-07-28, not the earlier
-8-filing spot-check) -- IMPORTANT correction to the plan's original "1994-2001"
-framing:
+Structured tag-value financials the SEC required inside pre-XBRL filings until 2001. Share of
+10-Ks carrying one, from a 224-filing sample:
 
-    1994: 10.7% (11%, even restricted to primary non-amendment 10-Ks: 8%)
-    1995: 82.1%    1996: 64.3%    1997: 78.6%
-    1998: 67.9%    1999: 71.4%    2000: 75.0%
-    2001: 0.0% (full-year sample; the earlier Q1-only spot-check found some
-                early-2001 filings still carrying it, before elimination)
+    1994: 11%   1995: 82%   1996: 64%   1997: 79%
+    1998: 68%   1999: 71%   2000: 75%   2001: 0%
 
-The USABLE window is 1995-2000, not 1994-2001. 1994 was EX-27's first, low-
-adoption year (~90% miss rate even excluding amendments) and 2001 is
-essentially post-elimination. Both edges are parsed anyway (whatever exists
-is used), but coverage should not be assumed there -- measure it per year,
-same as everywhere else in this pipeline.
+So the usable window is 1995-2000; the edges are parsed too, but expect little there.
 
-Overall prevalence across the full sample: 126/224 = 56.3% -- clears the
-plan's Phase 0 ~50% gate, but only because 1995-2000 pulls the average up;
-judge the tier by its 1995-2000 core, not the blended number.
+Only ARTICLE 5 (commercial/industrial, 83% of those filings) is mapped. Articles 6/7/9/UT
+(funds, insurance, banks, utilities) use other tag vocabularies and are only flagged via
+`fds_article`.
 
-Only ARTICLE 5 (commercial/industrial) is mapped to compute_ratios' schema:
-83% of EX-27-bearing filings in the sample (105/126). Articles 6/7/9/UT
-(investment companies/insurance/banks/utilities) have entirely different tag
-vocabularies -- flagged via `fds_article` rather than silently misparsed
-against the wrong schema; extending to them is future work, not attempted.
-
-Quarterly (Phase 2, docs/US_QUARTERLY_BACKFILL_PLAN.md): 10-Qs in this same
-window carry an EX-27 too (3-MOS/6-MOS/9-MOS), reporting cumulative YTD flow
-figures -- build_cik_history turns these into discrete ~3-month figures via
-companyfacts.ytd_to_discrete. The prevalence numbers above were measured on
-10-Ks only; quarterly coverage is not separately re-measured, same caveat as
-every other tier's "verified on" column in the plan doc.
+10-Qs of the period carry an EX-27 too, with cumulative YTD flows; build_cik_history turns
+them into ~3-month figures via companyfacts.ytd_to_discrete.
 """
 
 import logging
@@ -50,9 +30,7 @@ log = logging.getLogger("sec")
 _EX27_BLOCK = re.compile(r"<TYPE>EX-27[^\n]*\n(.*?)(?=<TYPE>|</DOCUMENT>|\Z)", re.S)
 _TAG_VALUE = re.compile(r"<([A-Z][A-Z0-9&-]*)>\s*([^\n<]*)")
 
-# Article 5 (commercial/industrial) -> compute_ratios' raw-item schema. Verified
-# against Coca-Cola's real FY1994 EX-27 (2026-07-28): TOTAL-ASSETS 13,873 *
-# MULTIPLIER 1,000,000 = $13.873B, matching Coca-Cola's published 1994 10-K.
+# Article 5 (commercial/industrial) -> compute_ratios' raw-item schema.
 ARTICLE_5_MAP = {
     "net_income": "NET-INCOME",
     "net_revenue": "TOTAL-REVENUES",
@@ -63,9 +41,8 @@ ARTICLE_5_MAP = {
     "total_debt": "BONDS",
     "cost_of_revenue": "CGS",
 }
-# NOT in EX-27 Article 5 at all (unlike XBRL/EX-27's other tiers): shares_outstanding,
-# ebitda, equity (COMMON+OTHER-SE approximates it, mapped separately below since it's
-# a sum of two tags, not a single one), cash-flow statement. Left NaN, not derived.
+# Absent from Article 5 and left NaN: shares_outstanding, ebitda, cash flow. Equity is the sum
+# of two tags (COMMON + OTHER-SE), handled in extract_line_items.
 
 
 def fetch_filing_text(filename: str) -> str | None:
@@ -74,30 +51,15 @@ def fetch_filing_text(filename: str) -> str | None:
 
 
 def parse_fds(text: str) -> list[dict]:
-    """ALL EX-27 exhibits' raw tag-value dicts in this filing -- a single filing can
-    bundle MULTIPLE (current year + restated prior-year comparatives). Confirmed on
-    Coca-Cola's real 1998-03-09 10-K (2026-07-28): it carries three EX-27 exhibits at
-    once -- EX-27.1 (FY1995, restated), EX-27.2 (FY1996, restated), EX-27.3 (FY1997,
-    the actual current year this filing exists to report). An earlier version of this
-    used .search() (first match only), which silently kept EX-27.1's restated FY1995
-    figures and discarded FY1996 and FY1997 entirely -- losing the current year's data
-    on every filing that bundles comparatives this way. Empty list if none present.
-    """
+    """Raw tag-value dicts of ALL EX-27 exhibits in this filing. One filing can bundle several:
+    Coca-Cola's 1998 10-K carries restated FY1995 and FY1996 before the FY1997 it reports."""
     return [{tag: val.strip() for tag, val in _TAG_VALUE.findall(m.group(1))}
             for m in _EX27_BLOCK.finditer(text)]
 
 
 def _to_number(s: str) -> float:
-    # Parenthesized negative -- real bug, confirmed on TCX's actual
-    # 1998-09-30 10-Q (2026-08-01): <OTHER-SE>(2,424,212) (standard accounting
-    # notation for a real negative -- the company's genuine financial
-    # distress), silently unparseable here while the analogous case is
-    # already handled in selected_financial_data.py's _parse_value. Returning
-    # NaN for a real negative, rather than the negative itself, is bad enough
-    # on its own (lost data), but compounds badly in extract_line_items's
-    # equity = nan_to_num(COMMON) + nan_to_num(OTHER-SE): a missing COMPONENT
-    # masquerades as a genuine value of 0 instead of propagating NaN, turning
-    # a real -$2.4M equity into a false exact $0.00.
+    # "(2,424,212)" is a negative. Returning NaN instead would turn a negative OTHER-SE into 0
+    # in extract_line_items' equity sum.
     s = (s or "").replace(",", "").strip()
     if not s or s.startswith("<"):
         return np.nan
@@ -114,37 +76,16 @@ _QUARTERLY_PERIOD_TYPES = {"3-MOS": 3, "6-MOS": 6, "9-MOS": 9}
 
 
 def extract_line_items(tags: dict) -> dict:
-    """Article-5 raw line items, scaled by <MULTIPLIER>. Non-Article-5 filings
-    return just {fds_article, fds_multiplier} -- caller can see why nothing else
-    is populated rather than getting silently wrong numbers under Article 5's tags.
+    """Article-5 raw line items, scaled by <MULTIPLIER>. Other articles return only
+    {fds_article, fds_multiplier, ...}, so the caller can see why nothing else is there.
 
-    Accepts <PERIOD-TYPE> YEAR (annual, from a 10-K) and 3-MOS/6-MOS/9-MOS
-    (quarterly, cumulative YTD, from a 10-Q) -- see docs/US_QUARTERLY_BACKFILL_PLAN.md
-    Phase 2. Any other/missing PERIOD-TYPE is skipped, same as before.
-
-    <FISCAL-YEAR-END> is only reliable as the exhibit's OWN period end when the
-    exhibit covers the full year -- real bug, found scaling to ~250 companies
-    (2026-07-28). Confirmed on ADP's real 1998-09-23 10-K: it bundles an
-    Article-5 exhibit with PERIOD-TYPE=6-MOS but FISCAL-YEAR-END=DEC-31-1998 --
-    the company's eventual full-year cutoff (likely a fiscal-year-transition
-    stub filing), not the ~1998-06-30 the 6-month figures actually describe.
-    Using it as-is produced a filing DATED BEFORE its own claimed period end (a
-    fundamentals_available_date earlier than fds_period_end -- the exact class
-    of bug this whole pipeline exists to prevent). `_fds_period_end` (below)
-    is where this is actually enforced: <PERIOD-END> for a quarterly exhibit,
-    never <FISCAL-YEAR-END> as a fallback.
+    Accepts <PERIOD-TYPE> YEAR (10-K) and 3-MOS/6-MOS/9-MOS (10-Q, cumulative YTD); any other
+    value is skipped.
     """
     article = (tags.get("ARTICLE") or "").strip()
-    # <MULTIPLIER> is genuinely OPTIONAL per SEC's EX-27 schema -- confirmed on WMT's
-    # real filings (2026-07-30): its 1995/1996 10-Ks tag <MULTIPLIER> 1,000,000
-    # explicitly, but 1997-2000 omit the tag entirely (not malformed -- simply absent
-    # from the exhibit), even though the raw figures are STILL reported at the same
-    # implicit millions scale (1997's TOTAL-ASSETS=39,604 is Walmart's real ~$39.6B,
-    # not $39,604). Silently defaulting an absent tag to 1.0 understated net_revenue/
-    # total_assets/etc. by up to 10^6 for exactly the filings that omit it -- a
-    # different failure mode than a malformed/zero tag (which legitimately means "no
-    # scaling"). fds_multiplier_explicit lets build_cik_history tell the two apart and
-    # borrow a sibling exhibit's real multiplier for this CIK when the tag is missing.
+    # <MULTIPLIER> is optional. Walmart declares 1,000,000 in 1995/1996 and omits it in
+    # 1997-2000 while still reporting in millions, so an absent tag is not "no scaling".
+    # fds_multiplier_explicit lets build_cik_history tell the two apart.
     multiplier_explicit = "MULTIPLIER" in tags
     multiplier = _to_number(tags.get("MULTIPLIER", "1"))
     multiplier = 1.0 if np.isnan(multiplier) or multiplier == 0 else multiplier
@@ -165,31 +106,23 @@ def extract_line_items(tags: dict) -> dict:
 
 
 def _parse_fds_date(s: str | None) -> pd.Timestamp:
-    """EX-27's <FISCAL-YEAR-END> is "DEC-31-1994"-style, not ISO -- pandas parses it
-    fine with dayfirst=False, but NaT on anything malformed rather than raising."""
+    """EX-27 dates look like "DEC-31-1994"; NaT on anything malformed."""
     return pd.to_datetime(s, format="%b-%d-%Y", errors="coerce") if s else pd.NaT
 
 
 def _fds_period_end(tags: dict) -> pd.Timestamp:
-    """This exhibit's own period end. <FISCAL-YEAR-END> only for a full-year
-    (PERIOD-TYPE=YEAR) exhibit, where the two tags coincide -- for a quarterly
-    exhibit <FISCAL-YEAR-END> is the eventual full-year cutoff, not this
-    exhibit's own interim end (the ADP bug, see extract_line_items). <PERIOD-END>
-    is mandatory for a quarterly exhibit, never a fallback to <FISCAL-YEAR-END>;
-    a missing/unparseable one yields NaT, and build_cik_history already drops
-    NaT-period rows rather than guess."""
+    """This exhibit's own period end. For a quarterly exhibit <FISCAL-YEAR-END> is the eventual
+    full-year cutoff, which can be later than the filing itself, so <PERIOD-END> is mandatory
+    there with no fallback: a missing one gives NaT and build_cik_history drops the row."""
     period_type = (tags.get("PERIOD-TYPE") or "").strip().upper()
     tag = "FISCAL-YEAR-END" if period_type == "YEAR" else "PERIOD-END"
     return _parse_fds_date(tags.get(tag))
 
 
 def extract_and_compute(text: str) -> list[dict]:
-    """One filing's text -> a list of results, ONE PER EX-27 exhibit (a filing can
-    bundle several -- see parse_fds's docstring). Each result is line items +
-    compute_ratios(unit_scale=1) (already full-dollar via <MULTIPLIER>) + its own
-    `fds_period_end` (see _fds_period_end). Empty list if no EX-27 exhibit exists
-    in this filing. Ratios computed here are on RAW (possibly cumulative-YTD)
-    values -- build_cik_history recomputes them after ytd_to_discrete."""
+    """One result per EX-27 exhibit in the filing: line items, compute_ratios() and
+    `fds_period_end`. Ratios here are on raw, possibly cumulative-YTD values;
+    build_cik_history recomputes them after ytd_to_discrete."""
     results = []
     for tags in parse_fds(text):
         items = extract_line_items(tags)
@@ -197,82 +130,41 @@ def extract_and_compute(text: str) -> list[dict]:
         if items.get("fds_article") != "5":
             results.append({**items, "fds_period_end": period_end})
             continue
-        results.append({**items, **compute_ratios(items, unit_scale=1), "fds_period_end": period_end})
+        results.append({**items, **compute_ratios(items), "fds_period_end": period_end})
     return results
 
 
-EX27_ERA_END = "2002-12-31"  # one-year buffer past EX-27's 2001 elimination (plan §2.0)
+EX27_ERA_END = "2002-12-31"  # one-year buffer past EX-27's 2001 elimination
 
-# The dollar-valued fields a <MULTIPLIER> actually scales -- everything
-# extract_line_items populates under Article 5 except the fds_*/ratio outputs.
+# The fields <MULTIPLIER> scales
 _DOLLAR_FIELDS = [*ARTICLE_5_MAP.keys(), "equity"]
 
 
 def _rescale_dollar_fields_and_ratios(df: pd.DataFrame, idx, factor) -> None:
-    """Shared tail of both multiplier-fix passes below: rescale _DOLLAR_FIELDS
-    by `factor` for rows `idx`, then recompute ratios on the now-corrected
-    values. Mutates `df` in place."""
+    """Rescale _DOLLAR_FIELDS by `factor` for rows `idx` and recompute their ratios, in place."""
     for col in _DOLLAR_FIELDS:
         if col in df.columns:
             df.loc[idx, col] = df.loc[idx, col] * factor
     corrected = df.loc[idx]
-    ratios = corrected.apply(lambda r: compute_ratios(r.to_dict(), unit_scale=1), axis=1, result_type="expand")
+    ratios = corrected.apply(lambda r: compute_ratios(r.to_dict()), axis=1, result_type="expand")
     df.loc[idx, ratios.columns] = ratios
 
 
 def _fill_missing_multipliers(df: pd.DataFrame) -> pd.DataFrame:
-    """Borrow this CIK's own multiplier from a sibling exhibit for any row whose
-    <MULTIPLIER> tag was absent (see extract_line_items's docstring on WMT's real
-    1997-2000 filings). A company's own EX-27 scale convention is consistent across
-    its own filings even when one year's exhibit happens to omit the declaring tag
-    -- confirmed on WMT (1995/1996 explicit at 1,000,000; 1997-2000 all implicitly
-    the same scale, just undeclared) and SWK (1994-98 explicit at 1,000; 1999
-    undeclared, same scale). Rows with NO sibling exhibit anywhere in this CIK's own
-    history to borrow from (confirmed on TXT: every single collected exhibit omits
-    the tag) are left as-is -- fds_multiplier_explicit stays False so this remains
-    visible/auditable rather than silently indistinguishable from a confirmed "no
-    scaling" declaration.
+    """Borrow the multiplier from this CIK's own explicit exhibits for rows that omit the tag.
 
-    The "one company, one scale" premise above is NOT always true, though --
-    confirmed via cross-vendor validation (tests/data_collection/validate_us_vs_vendor.py,
-    check_tier_seams) on GAP (CIK 39911) and GIS (CIK 40704): only 1-2 of ~20
-    exhibits ever declare <MULTIPLIER> explicitly, and blindly force-applying
-    that single borrowed value to every other exhibit produced rows 1000x/1e6x
-    off from their OWN neighbors on both sides -- some undeclared exhibits'
-    raw tag values were evidently already reported near full-dollar scale,
-    others genuinely needed the borrowed factor, interleaved within the same
-    CIK's history. A borrowed rescale is now only accepted when it lands the
-    exhibit's total_assets closer, in log-scale, to this CIK's own explicit-
-    tier median than leaving it unscaled would -- otherwise the exhibit is
-    left unscaled and unmarked explicit, same conservative fallback as a CIK
-    with no sibling to borrow from at all (below). Uses the CIK-wide median
-    rather than the nearest single sibling in time -- simpler, and one
-    mis-scaled explicit exhibit skews a median far less than it would a
-    nearest-neighbor pick.
+    A company usually keeps one scale across its filings (Walmart, Stanley Works), but not
+    always: Gap and General Mills mix scaled and unscaled exhibits. So the borrowed factor is
+    accepted only when it brings total_assets closer, in log scale, to the median of the CIK's
+    explicit rows. Otherwise the row stays unscaled and unresolved, as it does when the CIK has
+    no explicit exhibit at all.
 
-    `fds_multiplier_resolved` marks every row this function (or a real
-    explicit tag) has confidently settled -- real bug, confirmed 2026-08-12:
-    infer_multiplier_from_trusted_tiers downstream used to treat
-    `fds_multiplier == 1.0` as its own proxy for "still unresolved", but a
-    row can already sit at this CIK's own confirmed canonical scale without
-    ever being individually rescaled here (its raw value simply happened to
-    already match canonical, e.g. a company whose explicit filings genuinely
-    declare no scaling, canonical == 1.0, the same value every untouched
-    exhibit starts at by default) -- indistinguishable, under a bare value
-    check, from a row that was never touched at all. Any row landing on
-    canonical -- whether by an explicit tag, by already matching it, or by
-    this function's own accept-and-rescale below -- is marked resolved so it
-    can't be silently re-anchored to an unrelated cross-tier reference by
-    that second pass; a row that DOESN'T match canonical (missing but
-    rejected as implausible, see GAP/GIS above) correctly stays unresolved
-    and eligible for that second chance.
+    `fds_multiplier_resolved` marks every row settled here: explicit tag, already at the
+    canonical scale, or rescaled. infer_multiplier_from_trusted_tiers relies on it, because
+    `fds_multiplier == 1.0` alone can't tell "settled at 1.0" from "never touched".
 
-    reference (the plausibility anchor) requires total_assets on the
-    explicit rows, but canonical (the scale itself) must not -- real bug,
-    confirmed 2026-08-12: requiring total_assets.notna() on BOTH shrank the
-    "explicit" set down to whichever minority of genuinely-explicit rows
-    happen to also have a clean TOTAL-ASSETS tag, so a malformed tag on most
-    of them silently derived canonical from an unrepresentative remainder.
+    The canonical scale uses all explicit rows; only the plausibility reference needs
+    total_assets.
     """
     df = df.copy()
     df["fds_multiplier_resolved"] = df["fds_multiplier_explicit"]
@@ -306,74 +198,27 @@ def _fill_missing_multipliers(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# EX-27's own valid multiplier conventions -- the exact set seen in this
-# tier's real filings (WMT explicit at 1,000,000, SWK explicit at 1,000, see
-# extract_line_items's docstring; 1.0 covers a filing that genuinely needs no
-# scaling). Not an arbitrary guess space -- restricting to values the format
-# actually uses keeps this from accepting a coincidentally-close but wrong
+# The multipliers EX-27 filers actually use. Trying only these avoids accepting a coincidental
 # power of 10.
 _VALID_MULTIPLIERS = (1.0, 1_000.0, 1_000_000.0)
 
-# A trusted reference this large is itself implausible for the small/mid-cap
-# universe that actually needs this cross-tier path (real EX-27 filers with
-# NO explicit multiplier anywhere -- if a company were XBRL-era-huge, it
-# would almost certainly have an ex27 sibling WITH an explicit tag, resolved
-# by _fill_missing_multipliers already). A per-row acceptance test alone
-# isn't enough of a guard: real bug, confirmed on AUSI (Aura Systems, CIK
-# 826253, 2026-08-06), whose trusted item6 reference itself reads $56
-# TRILLION total_assets (a still-unresolved item6 bug, unrelated to this
-# function) -- an ex27
-# candidate scaled by 1,000,000 landed "within 3x" of that reference purely
-# because BOTH sides were wrong by roughly the same magnitude, not because
-# either was actually correct. Rejecting the reference itself before it's
-# ever used as an anchor is a cheap, independent second guard against
-# exactly this coincidental-agreement failure mode.
-_TRUSTED_REFERENCE_CEILING = 2e11  # $200B; see docstring for why this bound
+# A reference above this is itself implausible for the small and mid caps that reach this
+# path. Aura Systems' item6 reference reads $56 trillion; an ex27 candidate scaled by 1e6
+# would "agree" with it only because both are wrong by the same magnitude.
+_TRUSTED_REFERENCE_CEILING = 2e11  # $200B
 
 
 def infer_multiplier_from_trusted_tiers(df: pd.DataFrame, trusted: pd.DataFrame,
                                          max_gap_days: int = 730) -> pd.DataFrame:
-    """Second chance for ex27 rows _fill_missing_multipliers couldn't resolve at
-    all -- no explicit <MULTIPLIER> ANYWHERE in this CIK's own ex27 history, so
-    there is no same-tier sibling to borrow from in the first place. Confirmed
-    real (2026-08-06, via tests/data_collection/validate_us_vs_vendor.py's
-    tier-seam check) on AEO, ATNI, AUSI, FHI, and 13 others: every single
-    collected ex27 exhibit stays at the untouched default multiplier=1.0
-    forever under _fill_missing_multipliers alone, wrong for every one of
-    them -- confirmed on AEO by cross-referencing its own item6 tier's already-
-    correct FY1998 net_sales ($405,713K annual): AEO's raw ex27 Q3 1997
-    TOTAL-REVENUES tag (104902) is genuinely thousands-scale ($104,902,000,
-    ~26% of the annual figure, a plausible quarter), silently understated
-    1000x by the unresolved multiplier=1.0 default.
+    """Second chance for rows _fill_missing_multipliers left unresolved: CIKs with no explicit
+    <MULTIPLIER> in any exhibit (AEO, ATNI, FHI and others).
 
-    `trusted` is this CIK's OTHER tiers (item6/tenq/xbrl) combined -- each
-    individually more reliable than an ex27 exhibit with zero same-tier
-    signal to work with. For each unresolved row, finds the temporally
-    nearest trusted total_assets (within `max_gap_days`, via the same
-    pd.merge_asof(direction='nearest', tolerance=...) pattern already used
-    for this exact problem shape in companyfacts.extract_line_items -- an
-    earlier version of this reinvented it as a per-row Python loop) and
-    tries every valid EX-27 multiplier, keeping whichever lands closest
-    (log-scale) to that reference -- same "does scaling actually help"
-    acceptance test as _fill_missing_multipliers above, just against a
-    cross-tier reference instead of a same-tier canonical (there IS no
-    same-tier canonical for these rows). Requires the match land within 3x,
-    not just be the least-bad candidate -- a real guard against a stale/
-    unrelated trusted row (including a still-imperfect item6 row -- see that
-    tier's own known residual error rate) misleading this into a confident
-    wrong answer: an ex27 candidate would need to coincidentally land within
-    3x of a WRONG reference to be accepted, a narrow coincidence for the
-    whole-decade (10x/1000x) errors this is built to catch.
+    `trusted` is the CIK's other tiers (item6/tenq/xbrl) combined. For each unresolved row,
+    take the nearest trusted total_assets in time (within `max_gap_days`) and the valid
+    multiplier that lands closest to it in log scale. It must land within 3x, so a stale or
+    wrong reference can't force a match: the errors this fixes are 1000x or more.
 
-    Never touches an already-resolved row -- tracked via
-    `fds_multiplier_resolved` (see _fill_missing_multipliers), NOT a check
-    of whether `fds_multiplier == 1.0`: real bug, confirmed 2026-08-12, a row
-    _fill_missing_multipliers already correctly settled onto a canonical
-    scale of 1.0 (a company whose explicit filings genuinely declare no
-    scaling) is indistinguishable, under the old value-based check, from a
-    row that was simply never touched -- silently re-anchoring an
-    already-correct row to an unrelated cross-tier reference instead of
-    leaving it alone.
+    Never touches a row already marked `fds_multiplier_resolved`.
     """
     if "total_assets" not in df.columns or trusted.empty or "total_assets" not in trusted.columns:
         return df
@@ -417,25 +262,12 @@ def infer_multiplier_from_trusted_tiers(df: pd.DataFrame, trusted: pd.DataFrame,
 
 
 def build_cik_history(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
-    """Every qualifying (Article-5) EX-27 exhibit for one CIK across the Phase 3
-    filings table -- including every comparative exhibit a single filing bundles,
-    not just its first -- each stamped with `fundamentals_available_date` = the
-    filing's real EDGAR date_filed -- NOT the fiscal period end, per the plan's
-    §5.2 point-in-time rule (identical reasoning to companyfacts.py's `filed`).
-    Where a period is reported by more than one filing (a later 10-K restating an
-    earlier year as a comparative, or a 10-K/A amendment), the EARLIEST filing
-    wins -- same as-first-reported rule as the XBRL tier (§3.3).
+    """Every Article-5 EX-27 exhibit for one CIK, from 10-Ks and 10-Qs up to EX27_ERA_END,
+    including each comparative exhibit a filing bundles.
 
-    Covers both 10-K (annual) and 10-Q (quarterly) filings -- EX-27 exhibits
-    were required on both until the 2001 elimination. 10-Q exhibits report
-    cumulative YTD flow figures, turned into discrete ~3-month figures by
-    ytd_to_discrete before returning (docs/US_QUARTERLY_BACKFILL_PLAN.md).
-
-    Filtered to filings up to EX27_ERA_END: an earlier version fetched EVERY
-    10-K a CIK ever filed (including decades of post-2001 filings that
-    structurally cannot contain an EX-27, per this tier's own prevalence
-    measurement), making batch collection needlessly slow -- confirmed while
-    scaling past a handful of companies, 2026-07-28.
+    `fundamentals_available_date` is the EDGAR filing date, not the period end. When several
+    filings report the same period the EARLIEST wins (as first reported). 10-Q flows are
+    cumulative YTD and are turned into ~3-month figures before returning.
     """
     cik_filings = filings[(filings["cik"] == cik)
                            & filings["form_type"].str.startswith(("10-K", "10-Q"))
@@ -445,19 +277,13 @@ def build_cik_history(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
         text = fetch_filing_text(row.filename)
         if text is None:
             continue
-        # One cover-page parse per filing, attached to every exhibit this
-        # filing bundles (see parse_fds's docstring on multi-exhibit filings)
-        # -- a known approximation for an older bundled comparative exhibit,
-        # whose OWN filing (if separately collected) reported a different
-        # share count for its own point in time; as-first-reported dedup
-        # below usually lets that earlier filing's own value win anyway.
+        # One cover-page parse per filing, attached to every exhibit it bundles. For an older
+        # comparative that is an approximation; the dedup below usually prefers that period's
+        # own filing.
         shares_outstanding, shares_outstanding_asof = cover_page.extract_shares_outstanding(
             text, row.date_filed)
         for result in extract_and_compute(text):
-            # "total_assets" is only present when extract_line_items actually
-            # populated the exhibit (article==5 AND an accepted PERIOD-TYPE) --
-            # covers both the wrong-article and wrong-period-type cases (see
-            # extract_line_items) with one check.
+            # total_assets is only present for Article 5 with an accepted PERIOD-TYPE
             if "total_assets" not in result:
                 continue
             rows.append({**result, "cik": cik, "fundamentals_available_date": row.date_filed,
@@ -468,12 +294,8 @@ def build_cik_history(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
     df = _fill_missing_multipliers(df)
-    # A row with no resolvable period end (missing/malformed <PERIOD-END> or
-    # <FISCAL-YEAR-END>, see _fds_period_end) can't be placed on the timeline
-    # regardless of dedup -- and drop_duplicates below treats NaT == NaT, so
-    # leaving these in would silently collapse two DIFFERENT real fiscal
-    # periods' data into one bogus survivor (keeping only the earlier-filed
-    # one, itself still useless with a NaT period end) instead of dropping both.
+    # A row without a period end can't be placed in time, and drop_duplicates treats
+    # NaT == NaT, so keeping these would merge different periods into one bogus row.
     missing_period = df["fds_period_end"].isna()
     if missing_period.any():
         log.warning("fds CIK %s: dropping %d exhibit(s) with an unparseable "
@@ -482,32 +304,25 @@ def build_cik_history(cik: int, filings: pd.DataFrame) -> pd.DataFrame:
         df = df[~missing_period]
     if df.empty:
         return pd.DataFrame()
-    # as-first-reported: whichever filing disclosed a given fiscal period EARLIEST
-    # wins, whether that's the period's own original filing or a later filing's
-    # bundled comparative exhibit reporting it first for some other reason. Must
-    # happen BEFORE ytd_to_discrete, which needs exactly one row per period.
+    # As first reported: the earliest filing to disclose a period wins. Must happen before
+    # ytd_to_discrete, which needs one row per period.
     df = (df.sort_values("fundamentals_available_date")
             .drop_duplicates(subset="fds_period_end", keep="first")
             .sort_values("fds_period_end")
             .reset_index(drop=True))
 
-    # 3/6/9-MOS exhibits report CUMULATIVE year-to-date figures, same convention
-    # as a 10-Q's own statements -- turn them into discrete ~3-month figures.
-    # Ratios above were computed per-exhibit on the RAW YTD values
-    # (extract_and_compute); recompute on the now-discrete flows, never the
-    # reverse order (see docs/US_QUARTERLY_BACKFILL_PLAN.md).
+    # 3/6/9-MOS flows are cumulative. Make them discrete, then recompute the ratios on those.
     df = df.rename(columns={"fds_period_end": "end"})
     df = companyfacts.ytd_to_discrete(df, flow_cols=["net_income", "net_revenue", "cost_of_revenue"])
-    ratios = df.apply(lambda r: compute_ratios(r.to_dict(), unit_scale=1), axis=1, result_type="expand")
+    ratios = df.apply(lambda r: compute_ratios(r.to_dict()), axis=1, result_type="expand")
     df[ratios.columns] = ratios
     return df.rename(columns={"end": "fds_period_end"})
 
 
 def measure_prevalence(filings: pd.DataFrame, years=range(1994, 2002), sample_per_year=28,
                         random_state=42) -> pd.DataFrame:
-    """Phase 0's gate check: real EX-27 prevalence across a random sample of 10-K
-    variant filings, per year. `filings` is the Phase 3 filings table (or any
-    frame with cik/form_type/date_filed/filename columns)."""
+    """Share of 10-Ks carrying an EX-27, from a random sample per year. `filings` needs
+    cik/form_type/date_filed/filename."""
     tenk = filings[filings["form_type"].str.startswith("10-K")]
     rows = []
     for year in years:
@@ -517,11 +332,6 @@ def measure_prevalence(filings: pd.DataFrame, years=range(1994, 2002), sample_pe
         sample = grp.sample(min(sample_per_year, len(grp)), random_state=random_state)
         for row in sample.itertuples():
             text = fetch_filing_text(row.filename)
-            # parse_fds returns a LIST (a filing can bundle multiple EX-27
-            # exhibits, see its own docstring) -- an earlier version of this
-            # treated it as a dict/None, so `tags is not None` was True even
-            # for an empty list (has_ex27 always True), and `.get("ARTICLE")`
-            # raised AttributeError on the first filing that genuinely had one.
             exhibits = parse_fds(text) if text else []
             rows.append({"year": year, "has_ex27": bool(exhibits),
                          "article": exhibits[0].get("ARTICLE") if exhibits else None})

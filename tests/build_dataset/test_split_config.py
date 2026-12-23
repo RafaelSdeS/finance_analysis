@@ -48,7 +48,7 @@ def test_iter_fit_windows_resolves_todays_config_to_one_expanding_window() -> No
     """Today's split_config.json shape (train_end/val_end) must resolve to a
     single expanding-from-start window ending at train_end -- the seam a
     future rolling/multi-fold config format would extend without touching any
-    scaler-fitting code (docs/PER_TICKER_SCALING_PLAN.md §3.5)."""
+    scaler-fitting code."""
     windows = iter_fit_windows({"train_end": "2018-07-30", "val_end": "2022-07-26"})
 
     assert len(windows) == 1

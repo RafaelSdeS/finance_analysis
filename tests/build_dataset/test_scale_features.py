@@ -94,7 +94,7 @@ def test_fit_honors_arbitrary_window() -> None:
     """fit_scaler must depend only on rows inside the injected FitWindow, not
     on any hardcoded boundary -- the evaluation methodology (single split,
     rolling, expanding, multi-fold) is entirely the caller's choice of
-    windows (docs/PER_TICKER_SCALING_PLAN.md §3.5)."""
+    windows."""
     df = _synthetic_dataset_full_ratio_columns(n=60)
 
     # Window A: expanding from the start through row 29.

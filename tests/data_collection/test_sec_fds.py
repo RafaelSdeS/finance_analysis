@@ -184,9 +184,8 @@ def test_zero_multiplier_defaults_to_one():
 
 
 def test_quarterly_period_type_is_mapped_with_period_months():
-    # Phase 2 (docs/US_QUARTERLY_BACKFILL_PLAN.md): 3/6/9-MOS exhibits are now
-    # genuinely mapped (they carry real quarterly data), unlike the pre-Phase-2
-    # behavior of skipping every non-YEAR exhibit outright.
+    # 3/6/9-MOS exhibits are now
+    # genuinely mapped (they carry real quarterly data).
     tags = {"ARTICLE": "5", "PERIOD-TYPE": "6-MOS", "TOTAL-ASSETS": "999", "MULTIPLIER": "1000000"}
     items = fds.extract_line_items(tags)
     assert items.get("total_assets") == 999_000_000.0
@@ -529,7 +528,7 @@ def test_measure_prevalence_handles_list_return_from_parse_fds():
 
 
 def test_build_cik_history_produces_discrete_quarters_end_to_end():
-    # End-to-end Phase 2 (docs/US_QUARTERLY_BACKFILL_PLAN.md): real EX-27 tag
+    # End to end: real EX-27 tag
     # shape, CIK 1000366 FY1999 (fetched live from EDGAR 2026-08-01), through
     # the FULL pipeline -- fetch -> parse -> multiplier-fill -> as-first-
     # reported dedup -> ytd_to_discrete -> ratio recompute. MULTIPLIER=1

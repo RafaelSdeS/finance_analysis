@@ -11,59 +11,37 @@ from . import http
 
 log = logging.getLogger("cvm")
 
-# net_revenue (3.01) and gross_profit (3.03) are stable codes across BOTH the corporate and
-# bank/financial DRE layouts -- "top line" and "gross result" mean the same concept in each,
-# just phrased differently ("Receita de Venda de Bens/Serviços" vs "Receitas de Intermediação
-# Financeira"). ebit and net_income are NOT stable across layouts -- see dre_column() below.
+# These codes mean the same in the corporate and the bank layouts. EBIT and net income don't;
+# see dre_column().
 DRE_ACCOUNTS = {
     "3.01": "net_revenue",
     "3.03": "gross_profit",
 }
-# "1" (total_assets) and "2" (total_liabilities) are universal top-line codes -- verified
-# stable across 2706 filers in the 2025 ITR set, no divergence. Everything nested underneath
-# is NOT: a 17-filer bank sub-layout (verified live, e.g. Banco do Brasil, cnpj
-# 00000000000191) puts equity at 2.07 ("Patrimônio Líquido Consolidado"), not 2.03 -- 2.03 is
-# "Provisões" (provisions) or "Passivos Financeiros ao Custo Amortizado" (financial
-# liabilities) for these filers, a completely different concept. Same failure mode as the DRE
-# bug: the account CODE alone doesn't disambiguate, the description does. The same 17 filers
-# also drop the current/non-current split entirely (1.01/2.01 hold "Caixa e Equivalentes de
-# Caixa" / fair-value-liability lines instead of "Ativo/Passivo Circulante") -- for those,
-# current_assets/current_liabilities correctly come out NaN rather than a wrong number,
-# consistent with "leave NaN rather than guess" (same policy as bank EBIT).
+# Only the top-line codes are universal. About 17 banks use another balance-sheet layout: equity
+# at 2.07 instead of 2.03, and no current/non-current split. So everything below is matched by
+# description too, and comes out NaN where the concept doesn't exist.
 BPA_ACCOUNTS = {"1": "total_assets"}
-BPP_ACCOUNTS = {}  # total_liabilities (code "2") isn't in our schema; nothing else is code-stable
+BPP_ACCOUNTS = {}  # nothing we use is code-stable
 _EQUITY_RE = re.compile(r"patrim[oô]nio.*l[ií]quido", re.I)
 _CURRENT_RE = re.compile(r"circulante", re.I)
 _DEBT_RE = re.compile(r"empr[eé]stimo|financiamento|dep[oó]sito", re.I)
 _CASH_RE = re.compile(r"caixa|equivalente|aplica[cç]", re.I)
 FLOW_COLS = ["net_revenue", "gross_profit", "ebit", "net_income"]  # balances are point-in-time
-# depr_amort is handled separately in load_statements() -- unlike the DRE flows above, ITR's
-# DFC_MI has no single-quarter alternative row (always Jan-1-to-date cumulative), so it needs
-# diffing within-year rather than the DFP-annual-minus-ITR-sum treatment FLOW_COLS gets.
+# depr_amort is separate: ITR cash flow is cumulative from Jan 1, with no single-quarter row.
 
-# The DRE has TWO incompatible chart layouts -- corporate and bank/financial -- and the
-# account CODE alone cannot tell them apart. Verified live against ITR 2025 DRE_con
-# (2026-08-19), counting descriptions per code across the whole market:
+# The income statement has two incompatible layouts, and the code alone can't tell them apart:
 #
-#   code   corporate (n=4322)                       bank (n=154)
-#   3.05   Res. Antes do Res. Financeiro e dos       Resultado antes dos Tributos sobre
-#          Tributos              (= true EBIT)       o Lucro           (= PRE-TAX, not EBIT)
-#   3.09   Res. Líquido das Oper. Continuadas        Lucro/Prejuízo Consolidado do Período
-#   3.11   Lucro/Prejuízo Consolidado do Período     Lucro ou Prejuízo Líquido Consolidado
-#   3.13   —                                         Lucro/Prejuízo Consolidado do Período
+#   code   corporate                                bank
+#   3.05   Res. Antes do Res. Financeiro (EBIT)     Resultado antes dos Tributos (NOT EBIT)
+#   3.09   Res. Líquido das Oper. Continuadas       Lucro/Prejuízo Consolidado do Período
+#   3.11   Lucro/Prejuízo Consolidado do Período    Lucro ou Prejuízo Líquido Consolidado
+#   3.13   —                                        Lucro/Prejuízo Consolidado do Período
 #
-# Net income lives at 3.09, 3.11 OR 3.13 depending on layout, and 3.09/3.11 mean DIFFERENT
-# things in each -- so the code can't disambiguate; the description can. Likewise 3.05 is a
-# real EBIT only for corporates (banks have no equivalent line -- left NaN, not mislabeled).
+# Hence the match on description. Banks have no EBIT line, so theirs is NaN.
 _NET_INCOME_RE = re.compile(r"lucro.*preju[ií]zo.*per[ií]odo", re.I)
 _EBIT_RE = re.compile(r"antes do resultado financeiro", re.I)
-# D&A reconciling line inside the indirect-method cash flow statement's operating section
-# (DFC_MI, code 6.01.01.*) -- verified on PETR4: 6.01.01.04 "Depreciação, depleção e
-# amortização" = 62,317,000 (thousands), sane vs its scale. Code is NOT stable across filers
-# (2025 ITR filing set: 6.01.01.02 most common at 1338 filers, down through .01/.03.../.17+),
-# so this matches by description too. Direct-method (DFC_MD) filers have no such reconciling
-# line at all (~2% of the market, confirmed live) -- depr_amort stays NaN for them, same
-# "leave NaN rather than guess" policy as bank EBIT.
+# D&A line of the indirect-method cash flow. Its code varies by filer, so match by description.
+# Direct-method filers (~2%) don't report it: NaN.
 _DA_RE = re.compile(r"deprecia[cç][aã]o", re.I)
 
 
@@ -103,7 +81,7 @@ def bpa_column(code: str, desc: str) -> str | None:
 def bpp_column(code: str, desc: str) -> str | None:
     """One BPP (liabilities+equity) row -> our column name, or None to skip."""
     if code.count(".") == 1 and code.startswith("2.") and _EQUITY_RE.search(desc):
-        return "equity"  # 2.03 usually, 2.07/2.08 for the alt bank sub-layout -- see note above
+        return "equity"  # usually 2.03, 2.07/2.08 in the alternative bank layout
     if code == "2.01" and _CURRENT_RE.search(desc):
         return "current_liabilities"
     if code == "2.01.04" and _DEBT_RE.search(desc):
@@ -114,13 +92,11 @@ def bpp_column(code: str, desc: str) -> str | None:
 
 
 def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
-    """One year's DRE+BPA+BPP+DFC_MI into long rows: cnpj, reference_date, col, value, code.
-    Prefers consolidated (_con); falls back to individual (_ind) per cnpj+date.
+    """One year's DRE+BPA+BPP+DFC_MI as long rows: cnpj, reference_date, col, value. Consolidated
+    figures win over individual ones.
 
-    DFC_MI's depr_amort is left as the RAW CUMULATIVE (Jan-1-to-date) value here -- CVM's cash
-    flow statement has no single-quarter alternative row the way DRE does, so de-accumulation
-    needs the full year's quarters together and happens in load_statements() alongside the
-    existing DFP-Q4-from-ITR logic, not here.
+    depr_amort stays cumulative here; load_statements() turns it into quarters, which needs the
+    whole year.
     """
     zf = http.fetch_zip(doc, year)
     if zf is None:
@@ -146,9 +122,7 @@ def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
                     col = bpp_column(code, desc)
                 if col is None or r.get("ORDEM_EXERC") != "ÚLTIMO":
                     continue
-                # ITR DRE carries both quarter and YTD rows; keep the ~3-month ones.
-                # DFC_MI has no such alternative (always Jan-1-to-date) -- handled by the
-                # diff-based de-accumulation in load_statements() instead.
+                # ITR income statements carry quarter and year-to-date rows; keep the quarter.
                 if stmt == "DRE" and doc.upper() == "ITR":
                     ini, fim = r.get("DT_INI_EXERC", ""), r.get("DT_FIM_EXERC", "")
                     if ini and fim:
@@ -160,7 +134,7 @@ def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
                 except ValueError:
                     continue
                 if r.get("ESCALA_MOEDA") == "UNIDADE":
-                    value /= 1000.0  # normalize to thousands (BolsAI unit)
+                    value /= 1000.0  # normalize to thousands
                 rows.append({
                     "cnpj": http.digits(r.get("CNPJ_CIA")),
                     "reference_date": r.get("DT_REFER"),
@@ -175,10 +149,8 @@ def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
     if not frames:
         return None
     df = pd.concat(frames, ignore_index=True)
-    # consolidated wins over individual for the same cnpj+date+col; within a scope, the
-    # HIGHEST account code wins -- a filer carrying more than one line matching
-    # _NET_INCOME_RE (e.g. 3.11 continuing-ops plus 3.13 final) resolves to the last line
-    # of the waterfall, i.e. the actual bottom line.
+    # Consolidated first; then the highest account code, because when several lines match net
+    # income the last one is the bottom line.
     df["scope"] = pd.Categorical(df["scope"], categories=["con", "ind"], ordered=True)
     df = (df.sort_values(["scope", "code"], ascending=[True, False])
             .drop_duplicates(["cnpj", "reference_date", "col"], keep="first")
@@ -206,11 +178,8 @@ def collect_statements() -> None:
 
 
 def load_statements() -> pd.DataFrame:
-    """All cached statement years -> wide frame: one row per cnpj+reference_date.
-
-    DFP DRE flows are full-year; Q4 flow = annual − (Q1+Q2+Q3 from ITR), NaN when
-    any interim quarter is missing. Balance items are point-in-time everywhere.
-    """
+    """All cached years as one row per cnpj+reference_date. Q4 flow = annual − (Q1+Q2+Q3), NaN
+    when an interim quarter is missing. Balance items are point-in-time."""
     files = sorted(config.CVM_DIR.glob("stmt_*.parquet"))
     if not files:
         raise RuntimeError("no statement caches — run collect_statements() first")
@@ -223,7 +192,7 @@ def load_statements() -> pd.DataFrame:
     itr = wide[wide["report_type"] == "ITR"].copy()
     dfp = wide[wide["report_type"] == "DFP"].copy()
 
-    # DFP row becomes the Q4 row: balances as reported; flows = annual − sum(ITR flows)
+    # the DFP row becomes Q4
     dfp["year"] = dfp["reference_date"].dt.year
     itr["year"] = itr["reference_date"].dt.year
     itr_sums = itr.groupby(["cnpj", "year"])[
@@ -236,12 +205,10 @@ def load_statements() -> pd.DataFrame:
         sums = itr_sums[(col, "sum")].reindex(key).to_numpy()
         counts = itr_sums[(col, "count")].reindex(key).to_numpy()
         q4 = dfp[col].to_numpy() - sums
-        dfp[col] = pd.Series(q4, index=dfp.index).where(counts == 3)  # need all 3 interim quarters
+        dfp[col] = pd.Series(q4, index=dfp.index).where(counts == 3)
 
-    # depr_amort (DFC_MI) is cumulative Jan-1-to-date, unlike the FLOW_COLS above which are
-    # already single-quarter in ITR -- needs diffing within each (cnpj, year), not the
-    # annual-minus-ITR-sum treatment. Reindexed onto a full Q1-Q4 grid first so a missing
-    # quarter produces NaN instead of silently diffing across the gap.
+    # depr_amort is cumulative: diff it within each year, on a full Q1-Q4 grid so a missing
+    # quarter gives NaN instead of a diff across the gap.
     if "depr_amort" in itr.columns or "depr_amort" in dfp.columns:
         da = pd.concat([
             itr[["cnpj", "reference_date", "depr_amort"]] if "depr_amort" in itr.columns
@@ -259,7 +226,7 @@ def load_statements() -> pd.DataFrame:
                  .reindex(full_idx).sort_index())
         single = cum.groupby(level=["cnpj", "year"]).diff()
         single.loc[single.index.get_level_values("q") == 1] = \
-            cum.loc[cum.index.get_level_values("q") == 1]  # Q1 cumulative IS Q1 single
+            cum.loc[cum.index.get_level_values("q") == 1]
         single = single.reset_index().rename(columns={"depr_amort": "depr_amort_single"})
         single["reference_date"] = pd.PeriodIndex(
             single["year"].astype(str) + "Q" + single["q"].astype(str), freq="Q"
@@ -273,7 +240,7 @@ def load_statements() -> pd.DataFrame:
     out = (pd.concat([itr, dfp], ignore_index=True)
              .drop(columns=["report_type", "year"])
              .sort_values(["cnpj", "reference_date"])
-             # a quarter present in both ITR and DFP (rare restatement overlap): keep ITR
+             # a quarter in both (rare restatement overlap): keep ITR
              .drop_duplicates(["cnpj", "reference_date"], keep="first")
              .reset_index(drop=True))
     return out

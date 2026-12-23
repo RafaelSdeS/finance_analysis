@@ -1,8 +1,7 @@
 """
-Universe integrity checks for ml_dataset.parquet — see
-TOP50_UNIVERSE_VALIDATION.md §3 for the why/how/threshold behind each check.
+Universe integrity checks for ml_dataset.parquet.
 
-Wired into run_all.py's DATA group: 3.1 (survivorship) is explicitly a
+Run by tests/test_data_scripts.py: 3.1 (survivorship) is explicitly a
 regression guard per its own docstring below ("silently reintroduces the
 exact bias this whole analysis is about") -- that only holds if this file
 actually runs on every build, not just when someone remembers to invoke it
@@ -18,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -144,9 +144,8 @@ def check_status_is_static(df):
     listed TODAY on every row, including rows from a decade before that was
     knowable -- a feature-level survivorship/lookahead trap distinct from the
     universe-selection-level bias 3.1 guards against. Not fixable here
-    (downstream point-in-time universe construction, per
-    TOP50_UNIVERSE_VALIDATION.md §1, needs this exact current-status column
-    to identify delisted names) -- must not be fed to a model as a raw
+    (point-in-time universe construction needs this exact current-status
+    column to identify delisted names) -- must not be fed to a model as a raw
     per-row feature. Not a hard gate: this documents the property (and
     catches it if a future change makes status genuinely time-varying,
     which would be a welcome improvement, not a regression)."""
@@ -367,7 +366,8 @@ def main():
         print(f"\nERROR: file not found:\n{COMPANY_INFO_PATH}")
         sys.exit(1)
 
-    df = pd.read_parquet(OUTPUT_PATH)
+    wanted = {"ticker", "trade_date", "status", "log_return", *EXPECTED_DTYPES, *EXPECTED_DATETIME_COLS}
+    df = pd.read_parquet(OUTPUT_PATH, columns=[c for c in pq.read_schema(OUTPUT_PATH).names if c in wanted])
     company_info = pd.read_parquet(COMPANY_INFO_PATH)
 
     print(f"\nFile      : {OUTPUT_PATH}")

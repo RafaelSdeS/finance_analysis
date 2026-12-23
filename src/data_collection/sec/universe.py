@@ -1,24 +1,12 @@
-"""sec/universe.py — point-in-time US public-company roster from EDGAR full-index.
+"""sec/universe.py — point-in-time roster of US public companies, from EDGAR's quarterly index.
 
-Every quarter since 1994Q1, SEC publishes master.idx: every filing that
-quarter, pipe-delimited (cik|company_name|form_type|date_filed|filename) --
-format confirmed stable across the full 1994-2026 span (2026-07-28). A CIK
-filing a 10-K/10-Q variant that quarter is "actively reporting" -- this is
-what makes the roster survivorship-bias-free: Enron/Lehman/WorldCom/Twitter
-all show up here because the index is built from what was ACTUALLY FILED at
-the time, not from any current-day company list (which silently drops them
--- see sec/crosswalk.py's tier-1 SEC company_tickers.json for exactly that
-failure mode).
+A CIK that filed a 10-K/10-Q in a quarter was active then. The index records what was filed at
+the time, so companies that died later (Enron, Lehman) are in it: no survivorship bias.
 
-Two-tier output:
-  - filings cache: one row per qualifying (cik, form_type, date_filed) filing,
-    cached per-quarter (config.US_SEC_DIR/full_index/{year}q{q}.parquet) --
-    a rerun only re-fetches the current in-progress quarter; closed quarters
-    are treated as immutable (ponytail: a rare late-indexed filing landing in
-    an already-closed quarter would be missed until a full rebuild -- accepted,
-    full-index snapshots are near-universally stable once a quarter closes).
-  - roster: one row per (cik, year), the actual survivorship-bias-free
-    universe -- every CIK that filed a 10-K/10-Q that calendar year.
+  - filings: one row per (cik, form_type, date_filed), cached per quarter in
+    config.US_SEC_DIR/full_index/. ponytail: a filing indexed long after its quarter closed is
+    missed until a full rebuild.
+  - roster: one row per (cik, year) with a 10-K/10-Q.
 """
 
 import logging
@@ -75,18 +63,8 @@ def parse_master_idx(text: str) -> pd.DataFrame:
 QUARTER_GRACE_DAYS = 10  # SEC's index can lag a few business days past quarter-close
 
 def fetch_quarter(year: int, q: int) -> pd.DataFrame | None:
-    """Cached per quarter; the current in-progress quarter is always re-fetched, and
-    so is any quarter that closed within the last QUARTER_GRACE_DAYS.
-
-    Real bug, found auditing a live collection run (2026-07-28): a quarter is only
-    re-fetched while it's the LATEST one -- the moment the calendar rolls into the
-    next quarter, whatever was cached (possibly a partial in-progress snapshot, e.g.
-    2026Q3's cache held 414 rows the day this was found, versus ~6,500 for a closed
-    quarter) becomes "closed" and is trusted forever. Confirmed live: the running
-    job's own 2026Q3 cache was still being written to at audit time. The grace
-    window re-verifies a quarter shortly after it closes without re-fetching every
-    quarter on every run (full-index snapshots ARE stable well past this window).
-    """
+    """The quarter's filings, cached. The current quarter is always refetched, and so is one that
+    closed less than QUARTER_GRACE_DAYS ago: its cache may be a partial snapshot."""
     cache = CACHE_DIR / f"{year}q{q}.parquet"
     is_current = (year, q) == max(_quarters_through_now())
     quarter_end = pd.Period(f"{year}Q{q}", freq="Q").end_time.date()
@@ -104,9 +82,8 @@ def fetch_quarter(year: int, q: int) -> pd.DataFrame | None:
 
 
 def build_filings(progress: bool = True) -> pd.DataFrame:
-    """Fetch/cache every quarter 1994Q1->now; return the concatenated 10-K/10-Q filings table.
-    Long-running on a cold cache (~130 quarters, ~1-2GB of full-index text) -- run via
-    `python -m src.data_collection.sec.universe` for visible per-quarter progress."""
+    """Every quarter since 1994Q1, concatenated. Slow on a cold cache (~130 quarters, 1-2GB); run
+    `python -m src.data_collection.sec.universe` to see progress."""
     frames = []
     quarters = _quarters_through_now()
     for i, (year, q) in enumerate(quarters):
@@ -139,16 +116,9 @@ def build_roster(filings: pd.DataFrame | None = None) -> pd.DataFrame:
 
 
 def compute_coverage(roster: pd.DataFrame, crosswalk: pd.DataFrame, price_dir=None) -> pd.DataFrame:
-    """Per-year: roster size (all CIKs filing a 10-K/10-Q that year) vs. how many
-    resolve to a ticker (crosswalk) AND have a price file on disk. This is the
-    measured-not-just-acknowledged survivorship-bias number from the plan's §4.2.
-
-    IMPORTANT: with only a tier-1 crosswalk (current listings, see crosswalk.py),
-    "not priced" conflates two different things -- genuinely no price data
-    collected yet, OR a dead company whose ticker this crosswalk tier can't
-    recover at all (needs tiers 2-4). Coverage here is a LOWER BOUND, not the
-    final number; don't read it as more precise than that.
-    """
+    """Per year: roster size and how many of those companies have a ticker and a price file. A
+    LOWER BOUND: dead companies have no ticker in the crosswalk, so "not priced" mixes missing
+    data with companies that can't be resolved."""
     price_dir = price_dir or config.US_PRICES_DIR
     have_tickers = {p.stem for p in price_dir.glob("*.parquet")} if price_dir.exists() else set()
     cik_to_ticker = dict(zip(crosswalk["cik"], crosswalk["ticker"]))

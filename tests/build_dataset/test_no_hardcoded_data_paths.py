@@ -1,7 +1,7 @@
 """
 test_no_hardcoded_data_paths.py
 ================================
-Guards the path-consolidation invariant (docs/DATA_COLLECTION_REORGANIZATION_PLAN.md
+Guards the path-consolidation invariant (docs/archive/DATA_COLLECTION_REORGANIZATION_PLAN.md
 S15): raw/processed data locations must be imported from config.py/paths.py, never
 retyped as a literal -- that drift is what made the 2026-08 data/raw/br/ move touch
 10 files instead of 2.

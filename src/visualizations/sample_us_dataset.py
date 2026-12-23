@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Subset the US dataset to its top-100-by-traded-volume tickers, for viewing
-in Data Wrangler (the full 5.5GB/15.4M-row parquet crashes it).
-
-Ranking is a single total-traded_amount snapshot, not a point-in-time
-rebalance like build_top50_universe.py — fine for a look-and-see subset,
-not for training. Use build_top50_universe.py's approach if this needs to
-become a real no-lookahead universe.
+"""Subset the US dataset to its top 100 tickers by traded volume, for viewing in Data Wrangler,
+which can't open the full file. Ranked over the whole period, so not for training; see
+build_top50_universe.py for a point-in-time universe.
 """
 import pyarrow.parquet as pq
 from pathlib import Path

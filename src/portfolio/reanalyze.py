@@ -1,15 +1,9 @@
 """
-reanalyze.py -- metrics-only re-analysis of a saved backtest run (plan
-V.0a): recompute deflated Sharpe on the active-vs-EW / excess-CDI series,
-sliced to any date cutoff, without paying for a fresh walk-forward
-retrain. Built for a concrete V.1a follow-up: the 2026-07-26 top_n sweep
-showed active-return-vs-EW flips sign pre/post-2011 depending on universe
-size, so the full-sample DSR (which blends both eras) may be understating
--- or overstating -- what the post-2011 era (the one the model actually
-has fundamentals for) looks like on its own.
+reanalyze.py -- deflated Sharpe of a saved run, for the full period and since a cutoff date,
+without retraining. The cutoff separates the years before fundamentals existed.
 
 Run: python -m src.portfolio.reanalyze [--run PATH] [--since 2011-01-31] [--n-trials 16]
-(default --run: the most recently saved run)
+(default --run: the latest saved run)
 """
 
 import argparse
@@ -22,9 +16,8 @@ from src.portfolio.metrics import deflated_sharpe_ratio
 
 
 def dsr_by_era(series: pd.Series, cutoff: pd.Timestamp, n_trials: int) -> dict:
-    """{"full": {...}, "since_cutoff": {...}}, each an ann_mean/PSR@1/DSR@n_trials
-    dict (or None if too few observations in that slice) -- the pure,
-    testable piece; main() just prints this."""
+    """{"full": {...}, "since_cutoff": {...}} with ann_mean, PSR@1 and DSR@n_trials, or None where
+    there are too few observations."""
     out = {}
     for tag, s in [("full", series), ("since_cutoff", series[series.index >= cutoff])]:
         if len(s) < 2:
