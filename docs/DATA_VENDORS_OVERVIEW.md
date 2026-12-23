@@ -126,6 +126,10 @@ In practice the most reliable source for exactly that slice of data in both mark
   after a prior run still propagates back through already-stored `adj_close`. A junction
   reconciliation step (`_reconcile_yfinance_junction`) rescales the freshly-fetched
   batch to match a frozen BolsAI-era basis at the handoff date, where one exists.
+- **Volume is split-adjusted, like the prices.** Until 2026-12-23 it was stored as raw, which leaked each ticker's future
+  splits into `traded_amount` and the liquid universe. Now both are converted back to what was traded at the time.
+- **Some old stretches are on the wrong scale** by a constant factor, with no split to explain it: UGPA3 before
+  2021-06-28 (0.46x BolsAI's price), NATU3 before 2025-07-02 (3.37x). Not repaired yet, see `NEXT_STEPS.md`.
 - Response repair before validation: `_repair_bad_ohlc()` collapses rows with
   non-positive or bracket-violating OHLC to `Close`; `_drop_incomplete_today()` strips
   a still-forming live bar.

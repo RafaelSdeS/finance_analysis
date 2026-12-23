@@ -1,5 +1,7 @@
 # Plano: arrumar o repositório finance_analysis
 
+> **Concluído em 2026-12-23**, em `main`, com CI verde. O que ficou em aberto está em `docs/NEXT_STEPS.md`.
+
 ## Context
 
 A auditoria de 2026-12-23 mostrou que a lógica de features e coleta está boa e bem testada. O que está quebrado fica em volta dela:
@@ -141,7 +143,8 @@ Fases 0 a 8 feitas.
 - As pastas vazias `data/raw/br/reference/` e `src/data_collection/one_off/` ficaram no disco: a política de segurança
   bloqueia `rmdir`. O git não as vê.
 
-**Tamanho:** `src/` foi de 13.773 para cerca de 9.500 linhas não vazias. O
+**Tamanho:** `src/` foi de 13.773 para 9.535 linhas não vazias, quase tudo em comentários: só de código, foi de 7.825 para
+7.447. Funções com mais de 100 linhas caíram de 20 para 5, e a maior foi de 241 para 143 linhas. O
 `CLAUDE.md` da raiz foi de 36 mil para 6,5 mil caracteres.
 
 **Verificação**
@@ -189,13 +192,8 @@ para 4,9% ao ano. Detalhes no topo de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
 
 **Testes com dados:** as mesmas 12 falhas de antes, nenhuma nova.
 
-**Fica em aberto**
-
-- ~~Preços e volumes antes de 2008 ruins~~: resolvido no mesmo dia com o piso em 2010 (P6 do plano BR).
-- Seis saltos no universo líquido sem evento registrado, provavelmente splits ou reorganizações que faltam na tabela:
-  B3SA3 2011-05-09, CIEL3 2011-05-30, ENBR3 2012-04-11, UGPA3 2021-06-28, LAME4 2021-07-19 e NATU3 2025-07-02.
-- RAIZ4 passa de R$ 0,30 para R$ 10,83 em 2026-11-03, com o mesmo volume e sem grupamento conhecido. Está fora do top 50.
-- Número de ações ainda errado em torno de muitos splits (`test_instrument_basis.py`).
+**Piso em 2010 (P6 do plano BR), no mesmo dia:** o dataset caiu para 1.589.359 linhas e 564 tickers, sem mudar nenhum preço
+ou volume de 2010 em diante. Com ele, rank-IC de 0,033 (t 1,4).
 
 ---
 
@@ -219,6 +217,4 @@ para 4,9% ao ano. Detalhes no topo de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
 
 ## Depois deste plano
 
-- `yfinance` 1.x e, separado, `pandas` 3 com `numpy`: cada um isolado e comparado com a referência. O yfinance atual ainda funciona.
-- Recoleta US, já com a correção do iene. Decidir antes se o ROIC US desconta imposto.
-- P4b (dividendos CVM de deslistados) do plano BR: muda o dataset, então não se mistura com refactor.
+Ver `docs/NEXT_STEPS.md`.

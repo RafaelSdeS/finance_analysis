@@ -3,7 +3,7 @@
 Spec-driven rebuild of `data/raw/br/` after the 2026-08-23 recollection (`3f58753`)
 regressed the universe from 1,328 to 383 price files.
 
-Status: **P0–P3 done. P4 on is open.** P2 ran 2026-08-26 (1,299 price files). Since 2026-12-23
+Status: **P0–P3, P5, P6 and P8 done. Open: the CNPJ harvest in P4, P4b and the renames in P7.** P2 ran 2026-08-26 (1,299 price files). Since 2026-12-23
 `br/cvm_statements.py` and `tests/run_all.py` no longer exist: use `br/pipeline.py --steps ...` and `pytest`.
 The `delisted` step and `terminal_events` now run inside `--mode full_scale` and the BR build.
 Decisions locked 2026-08-25 (see §5).
@@ -232,12 +232,13 @@ Each phase ends green on its spec before the next starts.
       Recovers the 80 never-attempted tickers incl. all units. Free. Tier-3 dead codes will still
       404 — those go in `NO_YF_COVERAGE` with a reason, they are not failures.
 
-- [x] **P3 — Fix DEFECT-2.** In the code (`collect_fundamentals_cvm`); S5 turns green after the next
-      `full_scale` fundamentals run. Make `--mode full_scale` rebuild the full crosswalk
+- [x] **P3 — Fix DEFECT-2.** In the code (`collect_fundamentals_cvm`). S5 still fails after the 2026-12-23
+      `full_scale` run: 107 of 693 crosswalk tickers have no fundamentals, mostly because they have no price file. Make `--mode full_scale` rebuild the full crosswalk
       (`build_fundamentals(tickers=None, rebuild=True)`) rather than scoping to `active`.
       `full_scale` already means "everything". Free, ~1 line.
 
-- [ ] **P4 — Fix DEFECT-3 → S4 green.** The tools already exist; run them:
+- [ ] **P4 — Fix DEFECT-3 → S4 green.** S4 passes on the current data. Still open: the CNPJ harvest below, which is
+      paid and needs the owner's ok. The tools already exist; run them:
       ```bash
       python -m src.data_collection.br.cvm_statements --step crosswalk   # units need this first
       python -m src.data_collection.br.collect_delisted --dry-run        # review the list
@@ -276,7 +277,7 @@ Each phase ends green on its spec before the next starts.
       Same file shape already (`ticker, date, ratio_from, ratio_to, factor`), ~20 lines, but
       coverage is thin (127–207 CNPJs/yr) and it dies after 2022. Skip unless a split gap bites.
 
-- [ ] **P5 — Fix DEFECT-4 → S6 green.** Floors should now pass on their own. Commit them.
+- [x] **P5 — Fix DEFECT-4 → S6 green.** Done: the floors are committed and pass on the 2026-12-23 data.
 
 - [x] **P6 — Floor the panel at 2010.** Done 2026-12-23 as `quality_filters.drop_rows_before_floor()`, which also
       records the tickers it removes (`ended_before_floor` in the manifest). From 2010 on, no price or volume
@@ -285,7 +286,8 @@ Each phase ends green on its spec before the next starts.
       `dir=US_PRICES_DIR`, so it is unaffected). Deletes the 77-artifact problem outright —
       no quarantine list, no jump-driven repair.
 
-- [ ] **P7 — Rebuild and close the loop.**
+- [ ] **P7 — Rebuild and close the loop.** Rebuilt 2026-12-23. Open: `find_rename_candidates()` still lists 23 pairs to
+      check by hand. `terminal_events` now runs inside the build, and the test command is `python -m pytest`.
       ```bash
       python -m src.build_dataset.build_ml_dataset
       python -m src.build_dataset.terminal_events
@@ -298,7 +300,7 @@ Each phase ends green on its spec before the next starts.
       python tests/run_all.py --group all
       ```
 
-- [ ] **P8 — Update `CLAUDE.md`.** Its "Data on Disk" counts (1,328 / 612) and the BolsAI
+- [x] **P8 — Update `CLAUDE.md`.** Done 2026-12-23. Its "Data on Disk" counts (1,328 / 612) and the BolsAI
       `adj_close` caveats are stale: yfinance shows 0 non-positive `adj_close` (was 288) and
       4.4% two-decimal rows (was 33%).
 

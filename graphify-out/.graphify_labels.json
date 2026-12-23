@@ -135,5 +135,8 @@
   "133": "Misc",
   "134": "Misc",
   "135": "Misc",
-  "136": "Misc"
+  "136": "Misc",
+  "137": "_quarterly_income",
+  "138": "test_trend_4q_uses_real_quarters_not_daily_rows",
+  "139": "test_cvm_crosswalk.py"
 }

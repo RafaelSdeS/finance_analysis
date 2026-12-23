@@ -99,7 +99,9 @@ Nothing under `data/` is versioned.
 | `data/processed/` | datasets, manifests, `split_config.json`, `dataset_v{N}/` snapshots, scalers | Rebuild |
 | `artifacts/` | logs, checkpoints, backtest runs, `trials.csv` | Backtest history is not rebuildable |
 
-- BR data on disk was refreshed on 2026-12-23: prices to 2026-12-22, fundamentals to 2026-09-30.
+- BR data on disk was refreshed on 2026-12-23: prices to 2026-12-22, fundamentals to 2026-09-30. The dataset starts in
+  2010; raw prices go back to 2000. Backup: `~/backups/finance_br_raw_2026-12-23.tar.gz`.
+- With data on disk, 12 tests fail because of known data defects. `docs/NEXT_STEPS.md` lists them.
 - Last versioned copy: tag `data-br-2026-08-26` (`git restore --source=data-br-2026-08-26 -- data/raw/br`), prices to
   2026-08-24. It holds every delisted ticker's history.
 - Delete `artifacts/checkpoints/` together with the raw files it describes. A stale checkpoint makes the
@@ -109,7 +111,7 @@ Nothing under `data/` is versioned.
 
 ## Docs and branches
 
-- `docs/README.md` indexes the docs. `docs/archive/` holds finished plans and dated audits.
+- `docs/NEXT_STEPS.md` is the list of open work, in priority order. `docs/README.md` indexes the docs. `docs/archive/` holds finished plans and dated audits.
 - `main` is stable. `ml_agent`, `diagnosis` and other remote branches are retired RL work: do not reuse them.
 - `graphify-out/` is a knowledge graph of the repo. For "how does X work" or "what calls Y", try
   `graphify query "<question>"` first. Refresh it with `/graphify . --update`.

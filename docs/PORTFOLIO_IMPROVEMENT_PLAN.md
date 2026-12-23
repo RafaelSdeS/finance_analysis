@@ -344,6 +344,10 @@ benchmark while diluting into it is precisely a 0.067 DSR. The fix is structural
 
 ### V.3 — The frozen protocol (run ONCE, after V.1/V.2 land)
 
+> **The dates below are stale (2026-12-23).** The 2010 floor moved `split_config.json` to train_end 2021-11-25 and val_end
+> 2024-06-11, and every build recomputes them. Fix the dates in V.3a before running anything. Fix the false price
+> jumps in the top 50 first too (`NEXT_STEPS.md`, item 1).
+
 - [ ] **V.3a Pre-register.** Commit the exact config + objective to this file **before** touching
       test. Objective per the clarified mandate: **maximize plain Sharpe subject to max-DD ≤ EW's,
       with turnover ≤2x as a constraint** — searched on **train+val only** (2011→2022-07-26 per

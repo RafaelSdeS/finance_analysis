@@ -73,4 +73,5 @@ python src/visualizations/financial_view.py
 ## See Also
 
 - `CLAUDE.md` — development guide (run commands, architecture, caveats)
+- `docs/NEXT_STEPS.md` — open work, in priority order
 - `docs/README.md` — docs index

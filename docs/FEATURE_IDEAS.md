@@ -21,7 +21,7 @@ forgotten.
       (already collected as the benchmark for `beta_1y`/`momentum_vs_market_*`) — high vol ≈ market
       fear/stress regime. No new sourcing, just a rolling std on an existing series.
 
-- [ ] **Piotroski F-score.** 9-point quality composite (profitability, leverage/liquidity change,
+- [x] **Piotroski F-score.** Built as `f_score` in `features.py`, with the components the data allows. Idea: 9-point quality composite (profitability, leverage/liquidity change,
       operating efficiency), entirely computable from fields already in
       `data/raw/br/fundamentals/*.parquet` (`roe`, margins, `current_ratio`, `debt_equity`,
       `asset_turnover`, deltas quarter-over-quarter). No new sourcing.

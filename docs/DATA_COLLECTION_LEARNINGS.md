@@ -195,8 +195,13 @@ splice case.
 Vendors sometimes fail to back-adjust historical prices for a real stock split or
 reverse split (inplit) — the adjusted-close series should show a smooth line through
 the event, but instead shows a step. The fix is a scale correction: multiply pre-event
-adjusted prices (and volumes, inversely, to keep dollar volume consistent) by the split
-factor, for the segment before the event.
+adjusted prices (and adjusted volume, inversely, to keep dollar volume consistent) by the split
+factor, for the segment before the event. Raw price and raw volume stay as traded.
+
+**A split-adjusted series knows the future.** Its past values contain every split that came later, and companies split
+after they rise. Using adjusted volume as if it were raw made the "most liquid" universe favour future winners, and that
+alone produced the project's only alpha signal (found 2026-12-23). Before using a vendor column point-in-time, check it
+against a second vendor on dates *before* a known split.
 
 The interesting failure mode is around **detection, not correction**: a real
 split-driven jump is not distinguishable from noise by size alone — you need a matching
