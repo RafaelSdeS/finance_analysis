@@ -292,7 +292,10 @@ def test_yf_collectors():
     pre = out.loc[out["trade_date"] == "2020-01-01"].iloc[0]
     assert pre["open"] == 20.0 and pre["close"] == 20.0, \
         f"pre-split row must be reverse-adjusted by the 2:1 ratio read from Stock Splits, got {pre}"
+    # Yahoo's volume is split-adjusted too: 100 of today's shares were 50 at the time
+    assert (pre["volume"], pre["volume_adjusted"], pre["traded_amount"]) == (50, 100, 1000.0)
     post = out.loc[out["trade_date"] == "2020-01-02"].iloc[0]
+    assert (post["volume"], post["volume_adjusted"], post["traded_amount"]) == (100, 100, 1000.0)
     assert post["close"] == 10.0, "split day itself and rows after it must be untouched"
     print("_fetch_and_shape_prices split-boundary fix via Stock Splits column: OK")
 

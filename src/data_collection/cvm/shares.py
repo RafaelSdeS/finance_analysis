@@ -50,9 +50,12 @@ def collect_shares() -> pd.DataFrame:
         log.info("FRE %d: %d rows", year, len(df_y))
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=_FRE_COLS)
     df["effective_date"] = pd.to_datetime(df["effective_date"], errors="coerce")
+    # Later forms restate an old approval date's count for splits that came after it. Keep the
+    # first one filed: ratios._apply_share_events applies those splits itself. The sort must be
+    # stable, or which one survives is arbitrary.
     df = (df.dropna(subset=["effective_date"])
-            .sort_values("effective_date")
-            .drop_duplicates(["cnpj", "effective_date"], keep="last")
+            .sort_values("effective_date", kind="stable")
+            .drop_duplicates(["cnpj", "effective_date"], keep="first")
             .reset_index(drop=True))
     df.to_parquet(SHARES_PATH, index=False)
     log.info("shares: %d rows, %d companies -> %s", len(df), df["cnpj"].nunique(), SHARES_PATH)

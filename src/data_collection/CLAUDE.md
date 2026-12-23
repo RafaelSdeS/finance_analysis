@@ -38,6 +38,9 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 - CVM's crosswalk has no ticker codes before 2018 and lists codes as of each filing, so a renamed ticker vanishes from
   later years. Rescanning years will not find it.
 - CVM's company registry has duplicate rows per CNPJ. Keep the active or latest one, don't just deduplicate.
+- CVM share counts: later forms restate an old date's count for splits that came after it. `shares.py` keeps the first one
+  filed, and `ratios._apply_share_events` applies the splits. Share counts are still wrong around many splits (see the
+  failing `test_instrument_basis.py`).
 - A non-ATIVO ticker only returns to ATIVO if its own prices traded in the last 120 days.
 - BCB series: SELIC is 11, not 432 (the annual target). SELIC and CDI are daily percentages, IPCA is monthly.
 - Quarantined tickers and the reason for each: `quality_filters.QUARANTINED_TICKERS`.
@@ -45,6 +48,8 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 ## yfinance gotchas
 
 - A new dividend or split rewrites all earlier `adj_close`, so that ticker needs a full refetch, not a tail.
+- Yahoo's prices **and volume** come split-adjusted. `close`, `volume` and `traded_amount` are stored as traded at the time;
+  only `adj_*` and `volume_adjusted` are on today's basis.
 - An empty response without an exception is retried. It does not prove there is no coverage.
 - Today's bar is dropped while the market is open. OHLC values outside the low-high bracket are repaired.
 - More than 4 workers triggered HTTP 429.

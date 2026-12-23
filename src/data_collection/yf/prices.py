@@ -69,8 +69,10 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
         if len(divs):
             changes_out.setdefault("dividends", []).append(divs)
 
-    # yfinance prices are already split-adjusted; undo that before each split date to match
-    # BolsAI's unadjusted convention.
+    # yfinance prices AND volume are already split-adjusted; undo both before each split date to
+    # match BolsAI's unadjusted convention. Undoing only the price would leave traded_amount off
+    # by the split factor.
+    volume = raw["Volume"].astype(float)
     splits = raw["Stock Splits"]
     affected = splits[splits > 0]
     if len(affected):
@@ -82,6 +84,7 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
         for split_date, ratio in affected.items():
             mask = raw.index < split_date
             raw.loc[mask, ["Open", "High", "Low", "Close"]] *= ratio
+            volume[mask] /= ratio
 
     close = raw["Close"]
     ratio = adj_close / close
@@ -97,9 +100,9 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
         "adj_high": (raw["High"] * ratio).values,
         "adj_low": (raw["Low"] * ratio).values,
         "adj_close": adj_close.values,
-        "volume": raw["Volume"].values,
-        "volume_adjusted": raw["Volume"].values,  # ponytail: yfinance doesn't split-adjust volume
-        "traded_amount": (close * raw["Volume"]).values,  # approximation, no yfinance equivalent
+        "volume": volume.round().astype(raw["Volume"].dtype).values,
+        "volume_adjusted": raw["Volume"].values,
+        "traded_amount": (close * volume).values,  # approximation, no yfinance equivalent
         "num_trades": np.nan,  # no equivalent; NaN (not None) keeps the column float64
     })
 
