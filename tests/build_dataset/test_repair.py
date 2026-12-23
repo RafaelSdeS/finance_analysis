@@ -68,13 +68,9 @@ def test_repair_rescales_unadjusted_split(tmp_path, monkeypatch) -> None:
 
 
 def test_repair_rescales_volume_opposite_direction_from_price(tmp_path, monkeypatch) -> None:
-    """A 1:4 split (factor=4) must divide pre-event price by 4 AND multiply
-    pre-event volume/volume_adjusted by 4 -- same shares-outstanding logic as
-    a real split (more shares, same dollar activity), and the same
-    dollar-volume-invariant convention continuity.py's merger-ratio scaling
-    uses. Scaling volume the same direction as price (dividing both) would
-    silently double the discontinuity in turnover_ratio/volume_ratio_20d
-    instead of removing it."""
+    """A 1:4 split divides the earlier adj_* prices by 4 and multiplies volume_adjusted by 4, so
+    dollar volume holds. Raw volume stays as traded, like raw close: turnover_ratio divides it by
+    the share count of the time."""
     monkeypatch.setattr(repair, "CORPORATE_EVENTS_PATH", _events_file(
         tmp_path, [{"ticker": "TEST3", "date": pd.Timestamp("2026-03-01"), "factor": 4.0}]
     ))
@@ -87,13 +83,8 @@ def test_repair_rescales_volume_opposite_direction_from_price(tmp_path, monkeypa
     result = repair.repair_unadjusted_splits(prices.copy())
 
     assert np.allclose(result.loc[:4, "adj_close"], 100.0)
-    assert np.allclose(result.loc[:4, "volume"], 40_000), (
-        "pre-event volume must be MULTIPLIED by factor (more new-share-equivalent "
-        "shares traded), matching the price division, so volume*price is invariant "
-        "across the splice"
-    )
-    assert np.allclose(result.loc[:4, "volume_adjusted"], 40_000)
-    assert np.allclose(result.loc[5:, "volume"], 40_000), "post-event volume untouched"
+    assert np.allclose(result["volume_adjusted"], 40_000)
+    assert result["volume"].tolist() == volume, "raw volume must not move with adj_* prices"
 
 
 def test_repair_matches_inverse_factor_direction(tmp_path, monkeypatch) -> None:

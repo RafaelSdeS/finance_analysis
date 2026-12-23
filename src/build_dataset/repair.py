@@ -31,7 +31,8 @@ def repair_unadjusted_splits(prices):
 
     Most recorded events are already baked into adj_close. Where one isn't, the raw jump
     ln(1/factor) shows up as a fake daily return. Find it near the event date and divide all
-    earlier adj_* prices by the factor. Volume is multiplied by it, so dollar volume holds.
+    earlier adj_* prices by the factor. volume_adjusted is multiplied by it, so dollar volume
+    holds. Raw `volume` moves only with raw OHLC: both show what was traded at the time.
 
     Events are recorded under the ticker of the time, so they are also matched against every
     later name in the continuity map.
@@ -90,8 +91,8 @@ def repair_unadjusted_splits(prices):
         g_idx = prices.index[mask]  # trade_date-sorted (load_prices sorts)
         adj = prices.loc[g_idx, "adj_close"].to_numpy(dtype=float)
         dates = prices.loc[g_idx, "trade_date"].to_numpy()
-        price_cols = ADJ_PRICE_COLS + RAW_PRICE_COLS if ticker in RAW_OHLC_ALSO_UNADJUSTED \
-            else ADJ_PRICE_COLS
+        price_cols, vol_cols = (ADJ_PRICE_COLS + RAW_PRICE_COLS, VOLUME_COLS) \
+            if ticker in RAW_OHLC_ALSO_UNADJUSTED else (ADJ_PRICE_COLS, ["volume_adjusted"])
 
         # The log's factor direction is inconsistent and one event can show up as several steps
         # days apart (TIMS3's /10000 is two /100 jumps). So match both directions, repair the
@@ -120,7 +121,7 @@ def repair_unadjusted_splits(prices):
             jump, factor = best
             applied.add(dates[jump])
             prices.loc[g_idx[:jump], price_cols] /= factor
-            vol_cols_present = [c for c in VOLUME_COLS if c in prices.columns]
+            vol_cols_present = [c for c in vol_cols if c in prices.columns]
             if vol_cols_present:
                 prices.loc[g_idx[:jump], vol_cols_present] *= factor
             adj[:jump] /= factor

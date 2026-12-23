@@ -188,8 +188,13 @@ def compute_price_features(df):
         g.loc[large_gap, "true_range_ratio"] = np.nan
         g["drawdown"]       = (adj - adj.cummax()) / adj.cummax()
         g["rsi_14"]         = _rsi(adj, 14)
-        # Relative to its own average: raw volume isn't comparable across tickers.
-        g["volume_ratio_20d"] = g["volume"] / g["volume"].rolling(20).mean()
+        # Relative to its own average: share counts aren't comparable across tickers. Adjusted,
+        # or a split would read as a volume spike for the next 20 days. Repeated reverse splits
+        # round the vendor's adjusted count to 0 (PDGR3); traded currency has neither problem.
+        vol = g["volume_adjusted"]
+        if ((vol == 0) & (g["volume"] > 0)).any():
+            vol = g["traded_amount"]
+        g["volume_ratio_20d"] = vol / vol.rolling(20).mean()
         # Amihud illiquidity: price impact per unit of currency traded. traded_amount, not
         # volume*adj_close: the latter shrinks with every later dividend, which would inflate
         # the measure further back in time. Traded currency is invariant to splits.

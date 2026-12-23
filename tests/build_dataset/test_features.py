@@ -47,7 +47,7 @@ def test_log_return_basic() -> None:
         "adj_high": [100.0, 102.0, 101.0],
         "adj_low": [100.0, 102.0, 101.0],
         "adj_open": [100.0, 102.0, 101.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -75,7 +75,7 @@ def test_log_return_nan_across_large_calendar_gap() -> None:
         "adj_high": [10.0, 10.5, 11.0, 50.0, 51.0],
         "adj_low": [10.0, 10.5, 11.0, 50.0, 51.0],
         "adj_open": [10.0, 10.5, 11.0, 50.0, 51.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -107,7 +107,7 @@ def test_nonpositive_adjclose_masks_all_price_technicals() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -136,7 +136,7 @@ def test_moving_averages() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -168,7 +168,7 @@ def test_volatility() -> None:
         "adj_high": [100.0] * 30,
         "adj_low": [100.0] * 30,
         "adj_open": [100.0] * 30,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -188,7 +188,7 @@ def test_rsi_calculation() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -219,7 +219,7 @@ def test_rsi_mixed_trend() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -241,7 +241,7 @@ def test_rsi_downtrend() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -265,7 +265,7 @@ def test_rsi_no_down_days() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -285,7 +285,7 @@ def test_rsi_flat_prices() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -305,7 +305,7 @@ def test_drawdown_calculation() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -332,7 +332,7 @@ def test_hl_ratio() -> None:
         "adj_high": [105.0, 106.0, 104.0],
         "adj_low": [95.0, 98.0, 99.0],
         "adj_open": [100.0, 102.0, 101.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -356,7 +356,7 @@ def test_return_windows() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -381,7 +381,7 @@ def test_ticker_grouping_isolation() -> None:
         "adj_high": [100.0, 102.0, 50.0, 52.0],
         "adj_low": [100.0, 102.0, 50.0, 52.0],
         "adj_open": [100.0, 102.0, 50.0, 52.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -404,7 +404,7 @@ def test_non_positive_prices_masked() -> None:
         "adj_high": [100.0, 1.0, 1.0, 101.0],
         "adj_low": [100.0, 0.0, 0.0, 101.0],
         "adj_open": [100.0, 0.0, -50.0, 101.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -696,7 +696,7 @@ def _advanced_features_fixture(n_rows: int) -> pd.DataFrame:
         "lpa": [1.0] * n_rows,
         "ebitda": [100.0] * n_rows,
         "shares_outstanding": [1000.0] * n_rows,
-        "volume": [1_000_000.0] * n_rows,
+        "volume": [1_000_000.0] * n_rows, "volume_adjusted": [1_000_000.0] * n_rows,
         "net_revenue": [500.0] * n_rows,
         "net_income": [50.0] * n_rows,
         "revenue_growth_yoy": [0.05] * n_rows,
@@ -755,7 +755,7 @@ def _fill_advanced_feature_columns(df: pd.DataFrame) -> pd.DataFrame:
     relevant to what they're testing."""
     defaults = {
         "div_value_recent": 0.5, "div_value_12m": 0.5, "lpa": 1.0, "ebitda": 100.0, "shares_outstanding": 1000.0,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "net_revenue": 500.0, "net_income": 50.0, "revenue_growth_yoy": 0.05,
         "earnings_growth_yoy": 0.03, "volatility_20d": 0.1, "volatility_60d": 0.1,
         "adj_close": 100.0, "pl": 10.0, "drawdown": 0.0, "pvp": 2.0, "roe": 0.15,
@@ -829,7 +829,7 @@ def test_n_quarters_available_counts_real_filings() -> None:
                 "ticker": "A", "trade_date": d, "reference_date": qe,
                 "fundamentals_available_date": qe + pd.Timedelta(days=45),
                 "div_value_recent": 0.5, "div_value_12m": 0.5, "lpa": 1.0, "ebitda": 100.0,
-                "shares_outstanding": 1000.0, "volume": 1_000_000.0,
+                "shares_outstanding": 1000.0, "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
                 "net_revenue": 500.0, "net_income": 50.0,
                 "revenue_growth_yoy": 0.05, "earnings_growth_yoy": 0.03,
                 "volatility_20d": 0.1, "volatility_60d": 0.1, "adj_close": 100.0,
@@ -864,7 +864,7 @@ def test_n_quarters_available_separate_tickers() -> None:
                     "ticker": ticker, "trade_date": d, "reference_date": qe,
                     "fundamentals_available_date": qe + pd.Timedelta(days=45),
                     "div_value_recent": 0.5, "div_value_12m": 0.5, "lpa": 1.0, "ebitda": 100.0,
-                    "shares_outstanding": 1000.0, "volume": 1_000_000.0,
+                    "shares_outstanding": 1000.0, "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
                     "net_revenue": 500.0, "net_income": 50.0,
                     "revenue_growth_yoy": 0.05, "earnings_growth_yoy": 0.03,
                     "volatility_20d": 0.1, "volatility_60d": 0.1, "adj_close": 100.0,
@@ -1015,7 +1015,7 @@ def test_adj_close_precision_degraded_flag() -> None:
         "adj_high": [0.0, 0.03, 0.04, 0.000568, 6.20, 100.0, np.nan],
         "adj_low": [0.0, 0.03, 0.04, 0.000568, 6.20, 100.0, np.nan],
         "adj_open": [0.0, 0.03, 0.04, 0.000568, 6.20, 100.0, np.nan],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1187,7 +1187,7 @@ def test_overnight_gap_intraday_return_decompose_log_return() -> None:
         "adj_high": [100.0, 103.0, 102.0],
         "adj_low": [99.0, 101.0, 100.0],
         "adj_open": [100.0, 99.0, 103.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1228,7 +1228,7 @@ def test_overnight_gap_nan_across_large_calendar_gap() -> None:
         "adj_high": [10.0, 10.5, 50.0],
         "adj_low": [10.0, 10.5, 50.0],
         "adj_open": [10.0, 10.5, 50.0],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1249,7 +1249,7 @@ def test_price_vs_ma_ratios() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1275,7 +1275,7 @@ def test_true_range_ratio() -> None:
         "adj_high": [101.0, 120.0, 120.0],
         "adj_low": [99.0, 118.0, 119.0],
         "adj_open": [100.0, 119.0, 119.5],
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1303,7 +1303,7 @@ def test_volatility_ratio_20_60() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": 1_000_000.0,
+        "volume": 1_000_000.0, "volume_adjusted": 1_000_000.0,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1314,10 +1314,10 @@ def test_volatility_ratio_20_60() -> None:
 
 
 def test_volume_ratio_20d() -> None:
-    """volume_ratio_20d = volume / volume.rolling(20).mean() -- flags unusual
-    volume relative to a ticker's own recent norm, scale-free across tickers
-    of very different absolute liquidity."""
+    """volume_ratio_20d flags unusual volume relative to a ticker's own recent norm. The raw
+    volume quadruples at a 1:4 split on row 22, which is not unusual trading."""
     volumes = [1_000_000.0] * 25 + [5_000_000.0]  # a spike on the last day
+    raw_volumes = [v / 4 for v in volumes[:22]] + volumes[22:]
     prices = [100.0] * 26
     df = pd.DataFrame({
         "ticker": ["A"] * 26,
@@ -1326,7 +1326,7 @@ def test_volume_ratio_20d() -> None:
         "adj_high": prices,
         "adj_low": prices,
         "adj_open": prices,
-        "volume": volumes,
+        "volume": raw_volumes, "volume_adjusted": volumes,
         "traded_amount": 100_000_000.0,
     })
     result = compute_price_features(df)
@@ -1335,6 +1335,12 @@ def test_volume_ratio_20d() -> None:
     assert not pd.isna(result.iloc[19]["volume_ratio_20d"]), "window filled from row 19 on"
     assert approx(result.iloc[24]["volume_ratio_20d"], 1.0, tol=1e-6), "steady volume -> ratio ~1"
     assert result.iloc[25]["volume_ratio_20d"] > 4.0, "5x spike day should read clearly > 1"
+
+    # adjusted count rounded to 0 by later reverse splits: traded_amount takes over
+    df["volume_adjusted"] = 0
+    df["traded_amount"] = [v * 100 for v in volumes]
+    lost = compute_price_features(df)["volume_ratio_20d"]
+    assert approx(lost.iloc[24], 1.0, tol=1e-6) and lost.iloc[25] > 4.0
 
 
 def test_price_percentile_1y_no_lookahead() -> None:
@@ -1416,7 +1422,7 @@ def test_amihud_illiquidity() -> None:
         "adj_high": [100.0, 110.0, 108.0],
         "adj_low": [100.0, 110.0, 108.0],
         "adj_open": [100.0, 110.0, 108.0],
-        "volume": [1_000.0, 2_000.0, 500.0],
+        "volume": [1_000.0, 2_000.0, 500.0], "volume_adjusted": [1_000.0, 2_000.0, 500.0],
         "traded_amount": [100_000.0, 219_780.0, 54_200.0],
     })
     result = compute_price_features(df)

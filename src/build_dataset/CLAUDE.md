@@ -43,8 +43,9 @@ company_info, macro, dividends ────────────────�
 ## Splits, renames, deaths
 
 - **Order matters:** splits are repaired under each company's original name, then renamed legs are spliced.
-- Split repair multiplies prices *and* volumes by the factor. **Don't add a "is this split real?" persistence guard**: it was
-  tried three times and always rejected genuine events of illiquid tickers.
+- Split repair divides `adj_*` prices by the factor and multiplies `volume_adjusted`; raw `close` and `volume` stay as
+  traded. **Don't add a "is this split real?" persistence guard**: it was tried three times and always rejected genuine
+  events of illiquid tickers.
 - Continuity types: `rename` splices and drops the old code; `merger` scales the old leg by the exchange ratio, volume
   inversely, and drops its fundamentals; `keep_separate` leaves both; `tender` does not splice. A missing map is an error.
 - Terminal payoff: bankruptcy and liquidation pay 0, everything else pays the last `adj_close`. Most BR deaths are
