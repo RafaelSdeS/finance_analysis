@@ -18,17 +18,12 @@ time so the fix survives a future refetch from SEC (a one-off edit of the
 cached parquet would be silently lost the next time build_crosswalk_tier1()
 runs). This test loops over CIK_OVERRIDES directly so a future addition to
 that dict is covered automatically, without a matching test edit.
-
-Usage: python tests/data_collection/test_sec_crosswalk.py
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection.sec import crosswalk
 
@@ -67,8 +62,3 @@ def test_build_crosswalk_tier1_raises_clear_error_on_fetch_failure():
         except RuntimeError as e:
             assert "crosswalk" in str(e).lower()
     print("OK: build_crosswalk_tier1 raises a clear RuntimeError when the SEC fetch fails")
-
-
-if __name__ == "__main__":
-    test_cik_overrides_apply_at_build_time()
-    test_build_crosswalk_tier1_raises_clear_error_on_fetch_failure()

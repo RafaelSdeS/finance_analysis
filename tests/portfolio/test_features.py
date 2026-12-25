@@ -25,22 +25,17 @@ def main():
     print_header("test_features")
     passed = failed = 0
 
-    cols = feature_columns(include_sector=False)
+    cols = feature_columns()
     count_ok = len(cols) == 118 == len(set(cols))
     print_check("118 unique numeric features (proposal §4.4 count)", count_ok, f"got {len(cols)}")
     passed, failed = passed + count_ok, failed + (not count_ok)
 
-    with_sector = feature_columns(include_sector=True)
-    sector_ok = len(with_sector) == 119 and "sector" in with_sector
-    print_check("119 with include_sector=True", bool(sector_ok), f"got {len(with_sector)}")
-    passed, failed = passed + sector_ok, failed + (not sector_ok)
-
-    no_taint_ok = not (set(with_sector) & set(LOOKAHEAD_TAINTED_COLS))
+    no_taint_ok = not (set(cols) & set(LOOKAHEAD_TAINTED_COLS))
     print_check("no column overlaps the live manifest.LOOKAHEAD_TAINTED_COLS", bool(no_taint_ok))
     passed, failed = passed + no_taint_ok, failed + (not no_taint_ok)
 
     real_cols = set(pq.read_schema(OUTPUT_PATH).names)
-    missing = set(with_sector) - real_cols
+    missing = set(cols) - real_cols
     exists_ok = not missing
     print_check("every listed column actually exists in ml_dataset.parquet", bool(exists_ok),
                 f"missing: {missing}" if missing else "")

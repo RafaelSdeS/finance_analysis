@@ -31,9 +31,5 @@ def test_smoothed_earnings_yield():
     # both in full BRL: a unit factor here would drown the SELIC term
     assert out["earnings_yield_smoothed"].iloc[-1] == pytest.approx(0.105)
     assert np.isnan(out["net_income_smoothed"].iloc[0]), "one quarter is below min_quarters"
-    truncated = add_smoothed_earnings_yield(df.iloc[:8], window_quarters=4, min_quarters=2)
+    truncated = add_smoothed_earnings_yield(df.iloc[:8].copy(), window_quarters=4, min_quarters=2)
     assert truncated["net_income_smoothed"].iloc[-1] == pytest.approx(out["net_income_smoothed"].iloc[7])
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

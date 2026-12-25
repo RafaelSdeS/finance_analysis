@@ -10,17 +10,12 @@ everything at once.
 """
 
 import os
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset import memory  # noqa: E402
-from src.build_dataset.features import compute_fundamental_features, fill_missing_cagr  # noqa: E402
-from src.build_dataset.loaders import load_fundamentals, load_prices  # noqa: E402
+from src.build_dataset import memory
+from src.build_dataset.features import compute_fundamental_features, fill_missing_cagr
+from src.build_dataset.loaders import load_fundamentals, load_prices
 
 
 # =============================================================================
@@ -54,6 +49,15 @@ def test_chunk_size_scales_with_budget_and_clamps() -> None:
     assert big > small
     assert memory.chunk_size_for(memory.US_BYTES_PER_TICKER, budget=0.01) == memory.MIN_CHUNK
     assert memory.chunk_size_for(memory.US_BYTES_PER_TICKER, budget=10_000) == memory.MAX_CHUNK
+
+
+def test_baseline_comes_off_the_budget_and_the_peak_stays_under_the_cap() -> None:
+    size, base = memory.BR_BYTES_PER_TICKER, memory.BR_BASELINE_BYTES
+    assert memory.chunk_size_for(size, 4.0, base) < memory.chunk_size_for(size, 4.0)
+    for budget in (4.0, 6.0, 8.0):  # below that MIN_CHUNK forces an overrun, which report() raises on
+        chunk = memory.chunk_size_for(size, budget, base)
+        assert chunk > memory.MIN_CHUNK
+        assert (base + chunk * size) / memory.GB <= budget * 1.25  # apply_limit's cap
 
 
 def test_available_gb_is_plausible() -> None:
@@ -179,7 +183,3 @@ def test_fundamentals_ticker_index_skips_empty_files(tmp_path) -> None:
         tmp_path / "EMPTY.parquet")
 
     assert fundamentals_ticker_index(tmp_path)["ticker"].tolist() == ["AAA"]
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

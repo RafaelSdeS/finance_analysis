@@ -214,7 +214,7 @@ def validate(df):
         checks.append((f"fundamentals respect filing lag [min gap {gap.min()}d]",
                        gap.min() >= FILING_LAG_DAYS_QUARTERLY))
 
-    # Filing-date PROVENANCE floor (D7, docs/DATA_INTEGRITY_TEST_PLAN.md §4).
+    # Filing-date PROVENANCE floor (D7, docs/archive/DATA_INTEGRITY_TEST_PLAN.md §4).
     # The no-lookahead claim rests on CVM's real DT_RECEB. When that lookup
     # misses, quality_filters.attach_filing_dates falls back to the statutory
     # deadline -- a MODELLED date, not an observed one, and the merge is only

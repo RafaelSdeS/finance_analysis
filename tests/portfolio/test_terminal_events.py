@@ -1,24 +1,18 @@
 """test_terminal_events.py -- synthetic checks for terminal_events.py's
 taxonomy/payoff logic and its wiring into labels.forward_excess_return.
 
-Fast group (synthetic only). Run: python tests/portfolio/test_terminal_events.py
+Fast group (synthetic only).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-import src.build_dataset.terminal_events as terminal_events_module  # noqa: E402
-from src.build_dataset.terminal_events import (  # noqa: E402
+import src.build_dataset.terminal_events as terminal_events_module
+from src.build_dataset.terminal_events import (
     apply_manual_overrides, build_terminal_events, find_rename_candidates,
 )
-from src.portfolio.labels import forward_excess_return  # noqa: E402
+from src.portfolio.labels import forward_excess_return
 
 H = 3
 N_DEAD = 20   # rows for each ticker that stops trading early
@@ -145,8 +139,9 @@ def test_terminal_events():
         f" -- got {candidates.to_dict('records')}")
 
     # --- forward_excess_return wiring ---------------------------------------
-    label_before = forward_excess_return(df, horizon_td=H)
-    label_after = forward_excess_return(df, horizon_td=H, terminal_events=events)
+    label_before = forward_excess_return(df, horizon_td=H)["label"]
+    after = forward_excess_return(df, horizon_td=H, terminal_events=events)
+    label_after = after["label"]
 
     def _tail_idx(ticker, n):
         return df.index[(df["ticker"] == ticker)][-H:]
@@ -163,6 +158,11 @@ def test_terminal_events():
     assert ok, (
         "FAIL tail label = -1 - CDI compounded only to its own last date"
         f" -- got {got_fail}, expected {expected_fail}")
+
+    # Known at the later of the last trade and the registry's date, here the registry's.
+    delisted = events.set_index("ticker").loc["FAIL", "delist_date"]
+    assert delisted > df.loc[df["ticker"] == "FAIL", "trade_date"].max()
+    assert (after.loc[fail_idx, "label_close"] == delisted).all()
 
     # ACQD: last row's label collapses to exactly 0 (payoff == its own last
     # close, zero days of forward CDI).
@@ -188,7 +188,3 @@ def test_terminal_events():
     non_tail_idx = df.index[(df["ticker"] == "FAIL")][:N_DEAD - H]
     ok = label_after.loc[non_tail_idx].equals(label_before.loc[non_tail_idx])
     assert ok, "non-tail rows of a dead ticker are unaffected (only the true tail changes)"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

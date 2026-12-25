@@ -5,17 +5,11 @@ Verifies collect_macro() handles BCB returning a bare JSON object (instead of
 a list) for a narrow date range with exactly one data point. Without the
 isinstance(d, dict) guard, `rows += d` silently corrupts rows with the dict's
 keys and crashes downstream with KeyError('data').
-
-Usage:
-    python tests/data_collection/test_macro_bare_object.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config
 from src.data_collection.br import macro
@@ -50,8 +44,3 @@ def test_series_ids_match_documented_bcb_codes():
     ipca row-count heuristic, which needs data collected first to notice at all."""
     assert config.BCB_SERIES == {"selic": 11, "cdi": 12, "ipca": 433}, config.BCB_SERIES
     print("OK: BCB_SERIES matches the documented selic=11/cdi=12/ipca=433 codes")
-
-
-if __name__ == "__main__":
-    test_bare_object_response()
-    test_series_ids_match_documented_bcb_codes()

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .cagr_handler import fill_cagr_columns
+from .console import banner
 
 
 # =============================================================================
@@ -18,10 +19,7 @@ def fill_missing_cagr(fundamentals, anchor_month=12):
     """anchor_month: see cagr_handler.fill_cagr_columns. 12 for BR (CVM mandates a December
     fiscal year end); build_us_dataset.py passes None."""
 
-    print()
-    print("=" * 80)
-    print("FILLING MISSING CAGR VALUES")
-    print("=" * 80)
+    banner("FILLING MISSING CAGR VALUES")
 
     fundamentals_by_ticker = dict(tuple(fundamentals.groupby("ticker", sort=False)))
     dfs = []
@@ -55,10 +53,7 @@ def fill_missing_cagr(fundamentals, anchor_month=12):
 def compute_dividend_features(dataset, dividends):
     """Trailing-12-month dividend yield, count and nominal value per share."""
 
-    print()
-    print("=" * 80)
-    print("COMPUTING DIVIDEND FEATURES")
-    print("=" * 80)
+    banner("COMPUTING DIVIDEND FEATURES")
 
     # 365 calendar days, not 252 rows: this is a date search over ex_date. A 252-day window
     # would miss ~113 days of dividends and read 0 for annual payers part of the year.
@@ -132,10 +127,7 @@ def _rsi(series, n=14):
 
 def compute_price_features(df):
 
-    print()
-    print("=" * 80)
-    print("COMPUTING PRICE FEATURES")
-    print("=" * 80)
+    banner("COMPUTING PRICE FEATURES")
 
     result = []
     for ticker, g in df.groupby("ticker", sort=False):
@@ -232,10 +224,7 @@ def compute_fundamental_features(df, margin_col="gross_margin"):
     `margin_col` feeds f_margin_improving. build_us_dataset.py passes "net_margin", because US
     gross_margin is ~94% null (filers rarely tag COGS separately)."""
 
-    print()
-    print("=" * 80)
-    print("COMPUTING FUNDAMENTAL FEATURES")
-    print("=" * 80)
+    banner("COMPUTING FUNDAMENTAL FEATURES")
 
     result = []
     for ticker, g in df.groupby("ticker", sort=False):
@@ -303,10 +292,7 @@ def compute_fundamental_features(df, margin_col="gross_margin"):
 def compute_macro_features(df):
     """Requires log_return (from compute_price_features) and selic/ipca already merged."""
 
-    print()
-    print("=" * 80)
-    print("COMPUTING MACRO FEATURES")
-    print("=" * 80)
+    banner("COMPUTING MACRO FEATURES")
 
     # selic is a DAILY rate in percent, ipca a MONTHLY one. Neither is annual.
     df["excess_return"]    = df["log_return"] - np.log1p(df["selic"] / 100)
@@ -348,10 +334,7 @@ def recompute_valuation_daily(df):
     Rescaling by close/close_price is exact for any ratio with price in the numerator.
     """
 
-    print()
-    print("=" * 80)
-    print("RE-ANCHORING VALUATION RATIOS TO DAILY CLOSE")
-    print("=" * 80)
+    banner("RE-ANCHORING VALUATION RATIOS TO DAILY CLOSE")
 
     factor = (df["close"] / df["close_price"]).where(df["close_price"] > 0)
 
@@ -477,7 +460,9 @@ def _add_quarterly_trends(df):
     # ponytail: build only the new columns per ticker and assign them index-aligned.
     parts = []
     for _, g in df.groupby("ticker", sort=False):
-        q = g.drop_duplicates("reference_date").set_index("reference_date").sort_index()
+        # without dropna, the rows before the first filing would count as one more filing, the last
+        q = (g.dropna(subset=["reference_date"]).drop_duplicates("reference_date")
+              .set_index("reference_date").sort_index())
         part = pd.DataFrame(index=g.index)
         for col, out in trend_cols.items():
             # the column can be absent altogether (US gross_margin)
@@ -486,7 +471,7 @@ def _add_quarterly_trends(df):
         # Distinct quarters filed so far: explains every window-based NaN (CAGR, YoY, trends).
         # NaN on rows without fundamentals.
         q["n_quarters_cumulative"] = range(1, len(q) + 1)
-        part["n_quarters_available"] = g["reference_date"].map(q["n_quarters_cumulative"])
+        part["n_quarters_available"] = g["reference_date"].map(q["n_quarters_cumulative"]).astype(float)
 
         parts.append(part)
 
@@ -520,10 +505,7 @@ def _add_relative_valuation(df):
 def compute_advanced_features(df):
     """Context-aware raw metrics, no thresholds. Mutates df in place; the order below fixes
     the output column order and the final (ticker, reference_date) row order."""
-    print()
-    print("=" * 80)
-    print("COMPUTING ADVANCED CONTEXTUAL FEATURES")
-    print("=" * 80)
+    banner("COMPUTING ADVANCED CONTEXTUAL FEATURES")
 
     _add_statement_ratios(df)
     _add_history_percentiles(df)
@@ -573,10 +555,7 @@ def compute_history_relative_features(df):
     Must run after compute_advanced_features, which creates several of the inputs.
     """
 
-    print()
-    print("=" * 80)
-    print("COMPUTING HISTORY-RELATIVE (PER-TICKER) FEATURES")
-    print("=" * 80)
+    banner("COMPUTING HISTORY-RELATIVE (PER-TICKER) FEATURES")
 
     fund_cols = [c for c in FUND_ZHIST_COLS if c in df.columns]
     daily_cols = [c for c in DAILY_ZHIST_COLS if c in df.columns]

@@ -24,9 +24,8 @@ from .. import config
 from ..cvm import company_info as cvm_company_info
 from ..cvm import filing_dates as cvm_filing_dates
 from ..cvm import ratios as cvm_ratios
-from ..cvm import sectors as cvm_sectors
 from ..yf import dividends as yf_dividends
-from ..yf import fundamentals as yf_fundamentals
+from ..runlog import recorded
 from ..yf import prices as yf_prices
 
 log = logging.getLogger("pipeline")
@@ -34,7 +33,7 @@ log = logging.getLogger("pipeline")
 # Market-wide tables every later stage reads. filing_dates comes first: the FCA crosswalk
 # behind company_info takes cvm_code from it, and Stage 2 falls back to the statutory
 # deadline (lookahead for a late filer) for any quarter it is missing.
-REFERENCE_STAGES = ("filing_dates", "macro", "company_info", "sectors", "corporate_events")
+REFERENCE_STAGES = ("filing_dates", "macro", "company_info", "corporate_events")
 # delisted sits after prices (its candidates are what prices left uncollected) and before
 # fundamentals (which only cover tickers with a price file).
 STAGES = (*REFERENCE_STAGES, "prices", "delisted", "fundamentals", "dividends")
@@ -54,7 +53,6 @@ def _collect(name: str, tickers: list[str], mode: str):
         ("prices", "bolsai"): collectors.collect_prices,
         ("prices", "yfinance"): yf_prices.collect_prices_yf,
         ("fundamentals", "bolsai"): collectors.collect_fundamentals,
-        ("fundamentals", "yfinance"): yf_fundamentals.collect_fundamentals_yf,
         ("fundamentals", "cvm"): cvm_ratios.collect_fundamentals_cvm,
         ("dividends", "bolsai"): collectors.collect_dividends,
         ("dividends", "yfinance"): yf_dividends.collect_dividends_yf,
@@ -122,7 +120,6 @@ def run(mode: str, tickers: list[str] | None = None, dry_run: bool = False,
         "filing_dates": lambda: cvm_filing_dates.collect_filing_dates(),
         "macro": lambda: macro.collect_macro(mode),
         "company_info": lambda: cvm_company_info.synthesize_company_info(),
-        "sectors": lambda: cvm_sectors.build_sectors(),
         "corporate_events": lambda: yf_dividends.collect_splits_yf(price_universe(tickers), mode),
         "prices": lambda: _collect("prices", price_universe(tickers), mode),
         "delisted": lambda: _collect_delisted(mode, tickers),
@@ -167,7 +164,13 @@ def main():
     tickers = [t.upper() for t in args.tickers] if args.tickers else None
     if tickers is None and args.mode == "prototype":
         tickers = config.PROTOTYPE_TICKERS
-    sys.exit(0 if run(args.mode, tickers, dry_run=args.dry_run, steps=args.steps) else 1)
+    if args.dry_run:
+        run(args.mode, tickers, dry_run=True, steps=args.steps)
+        return
+    with recorded(config.BR_RAW_DIR, command="br.pipeline", mode=args.mode, stages=args.steps,
+                  tickers=tickers) as entry:
+        entry["ok"] = run(args.mode, tickers, steps=args.steps)
+    sys.exit(0 if entry["ok"] else 1)
 
 
 if __name__ == "__main__":

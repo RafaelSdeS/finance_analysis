@@ -2,7 +2,7 @@
 test_us_data_quality.py
 ========================
 Whole-universe sanity sweep over data/raw/us/{prices,fundamentals,macro,sec} --
-the regression net for the bugs in docs/US_COLLECTOR_FIX_PLAN.md. Reuses the same
+the regression net for the bugs in docs/archive/US_COLLECTOR_FIX_PLAN.md. Reuses the same
 validate.py gates the collectors themselves call at write time, applied here
 across every file already on disk so a systemic regression (not just a single
 bad collection run) gets caught.
@@ -35,7 +35,7 @@ Two real findings this test encodes as regression guards, not just narrative:
      completeness) was already clean at audit time -- these are hard
      zero-tolerance assertions, not rate ceilings.
   3. validate.validate_prices gained a NaN-OHLC check 2026-08-16 (data
-     integrity review, see docs/DATA_INTEGRITY_TEST_PLAN.md D10/D2/D3):
+     integrity review, see docs/archive/DATA_INTEGRITY_TEST_PLAN.md D10/D2/D3):
      every prior check there was a comparison, and NaN compares False in
      pandas, so a NaN bar silently passed every one of them. Found on BR's
      BOVA11 (the market-beta benchmark) and CAMB3; applying the new check
@@ -53,23 +53,18 @@ Two real findings this test encodes as regression guards, not just narrative:
 
 Skips gracefully (prints SKIP, still exits 0) if data/raw/us isn't collected
 yet.
-
-Run from project root:
-    python tests/data_collection/test_us_data_quality.py
 """
 
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.data_collection import validate  # noqa: E402
+from src.data_collection import validate
 
 US_ROOT = ROOT / "data/raw/us"
 
@@ -348,7 +343,3 @@ def test_sec_artifacts_clean():
               f"future={future}, non-10K/Q forms={unknown}, quarter-label mismatch={mismatch}")
 
     assert ok, "see the FAIL lines above"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

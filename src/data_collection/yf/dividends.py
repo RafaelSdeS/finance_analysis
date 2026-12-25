@@ -19,10 +19,8 @@ log = logging.getLogger(__name__)
 
 def collect_dividends_yf(tickers: list[str], mode: str, dividend_dir=None,
                           suffix: str | None = None, floor: str | None = None,
-                          workers: int = 4) -> set[str]:
-    """Collect new dividends per ticker. Returns the tickers with a new dividend or split in the
-    fetched window: the only ones whose stored adj_close can be stale, so they are what
-    collect_prices_yf's `full_refetch` needs.
+                          workers: int = 4) -> None:
+    """Collect new dividends per ticker.
 
     `dividend_dir`/`suffix`/`floor` default to BR; US passes config.US_DIVIDENDS_DIR, "" and an
     early floor.
@@ -33,7 +31,6 @@ def collect_dividends_yf(tickers: list[str], mode: str, dividend_dir=None,
     dividend_dir = dividend_dir or config.DIVIDENDS_DIR
     cp = checkpoint.load("yf_dividends", mode)
     cp_lock = Lock()
-    changed: set[str] = set()
     checked_through = str(_last_completed_trading_day().date())
 
     def _mark_checked(ticker: str) -> None:
@@ -58,17 +55,11 @@ def collect_dividends_yf(tickers: list[str], mode: str, dividend_dir=None,
                 _mark_checked(ticker)
                 return
 
-            # A split alone also makes the stored adj_close stale, even with no dividend rows.
-            if "Stock Splits" in hist.columns and (hist["Stock Splits"] > 0).any():
-                changed.add(ticker)
-
             df = _extract_dividends(ticker, hist)
             if df.empty:
                 log.info("dividends %s: no new dividend rows", ticker)
                 _mark_checked(ticker)
                 return
-            changed.add(ticker)
-
             saved = _merge_save(df, path, "ex_date", validate.validate_dividends, f"dividends/{ticker}")
             if saved is not None:
                 with cp_lock:
@@ -76,13 +67,12 @@ def collect_dividends_yf(tickers: list[str], mode: str, dividend_dir=None,
                     checkpoint.save("yf_dividends", mode, cp)
                 log.info("dividends %s: %d total payments", ticker, len(saved))
         except Exception as e:
-            log.warning("dividends %s: skipping after error: %s", ticker, e)
+            log.error("dividends %s: skipping after error: %s", ticker, e)
         finally:
             sleep(config.YF_RATE_LIMIT_SLEEP)
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         list(ex.map(_one, tickers))
-    return changed
 
 
 def collect_splits_yf(tickers: list[str], mode: str, workers: int = 4) -> None:
@@ -97,7 +87,7 @@ def collect_splits_yf(tickers: list[str], mode: str, workers: int = 4) -> None:
         try:
             splits = _retry(lambda: yf.Ticker(_yf_symbol(ticker)).splits, f"splits/{ticker}")
         except Exception as e:
-            log.warning("splits %s: skipping after error: %s", ticker, e)
+            log.error("splits %s: skipping after error: %s", ticker, e)
             return None
         finally:
             sleep(config.YF_RATE_LIMIT_SLEEP)

@@ -8,18 +8,11 @@ Previously only a constant (FILING_LAG_DAYS_QUARTERLY) was imported
 elsewhere for unrelated arithmetic -- none of these three functions had a
 dedicated test, despite being the anti-lookahead machinery CLAUDE.md
 repeatedly calls load-bearing.
-
-Run from project root: python tests/build_dataset/test_quality_filters.py
-or: pytest tests/build_dataset/test_quality_filters.py -v
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset import quality_filters as qf
 
@@ -164,34 +157,16 @@ def test_attach_filing_dates_rejects_received_date_before_quarter_end(tmp_path, 
     )
 
 
-def test_attach_filing_dates_no_file_uses_statutory_only(tmp_path, monkeypatch) -> None:
-    """No filing_dates.parquet on disk at all -- every row gets the statutory
-    fallback, no crash."""
+def test_missing_filing_dates_file_is_an_error(tmp_path, monkeypatch) -> None:
+    """Statutory deadlines for every row would be lookahead for the ~9% of companies that file late."""
     monkeypatch.setattr(qf, "FILING_DATES_PATH", tmp_path / "does_not_exist.parquet")
+    with pytest.raises(FileNotFoundError):
+        qf.attach_filing_dates(pd.DataFrame({"ticker": ["A"]}), pd.DataFrame({"ticker": ["A"], "cnpj": ["1"]}))
 
-    company_info = pd.DataFrame({"ticker": ["A"], "cnpj": ["11.111.111/0001-01"]})
-    fundamentals = pd.DataFrame({
-        "ticker": ["A", "A"],
-        "reference_date": pd.to_datetime(["2026-03-31", "2026-12-31"]),
-    })
 
-    result = qf.attach_filing_dates(fundamentals, company_info)
-
-    assert result.iloc[0]["fundamentals_available_date"] == pd.Timestamp("2026-03-31") + pd.Timedelta(days=45)
-    assert result.iloc[1]["fundamentals_available_date"] == pd.Timestamp("2026-12-31") + pd.Timedelta(days=90)
-
-    # filing_lag_days present but all-NaN, NOT absent. This branch used to omit
-    # the column entirely, which crashed the next stage of the real build with
-    # KeyError: 'filing_lag_days' (2026-08-23) -- attach_filing_dates' two
-    # branches have to agree on their output SCHEMA, not just on the dates.
-    # All-NaN is also the semantically right value: no CVM register means no
-    # known real lag, which is exactly the per-row NaN case the found-file
-    # branch already produces for a quarter missing from the register.
-    assert result["filing_lag_days"].isna().all()
-
-    # ...and the contract that actually matters downstream: unknown lag is not
-    # an excessive lag, so nothing is dropped.
-    assert len(qf.filter_excessive_filing_lag(result)) == len(result)
+def test_unknown_filing_lag_is_not_an_excessive_one() -> None:
+    fundamentals = pd.DataFrame({"ticker": ["A", "B", "C"], "filing_lag_days": [float("nan"), 40.0, 500.0]})
+    assert qf.filter_excessive_filing_lag(fundamentals)["ticker"].tolist() == ["A", "B"]
 
 
 def test_drop_orphan_prefix_rows() -> None:
@@ -234,7 +209,3 @@ def test_filter_excessive_filing_lag_drops_only_over_threshold() -> None:
     result = qf.filter_excessive_filing_lag(fundamentals, max_lag_days=180)
 
     assert set(result["ticker"]) == {"A", "C", "D"}, "only B (200d > 180d threshold) must be dropped"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

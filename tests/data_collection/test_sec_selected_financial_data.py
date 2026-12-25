@@ -34,15 +34,9 @@ mirror real structural quirks confirmed against Intel's actual 10-K filings
   - build_cik_history's unit_multiplier must come from the WINNING TABLE's own
     caption, not a whole-document scan (2026-07-30, ZION): a huge combined
     submission's dominant caption can belong to an unrelated, larger table.
-
-Usage: python tests/data_collection/test_sec_selected_financial_data.py
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -696,34 +690,3 @@ def test_build_cik_history_attaches_shares_outstanding_only_to_current_year():
     assert pd.isna(row_2001["shares_outstanding"]), (
         "an older year in the SAME table must not inherit the current year's cover-page share count")
     print("OK: build_cik_history attaches the cover-page shares_outstanding only to the table's current year")
-
-
-if __name__ == "__main__":
-    test_find_selected_financial_data_table_picks_best_scoring_candidate()
-    test_extract_years_reconciles_real_intel_figures()
-    test_parenthesized_negative()
-    test_row_values_strips_footnote_marker_not_real_negative()
-    test_row_values_keeps_genuine_small_negative_when_already_aligned()
-    test_row_values_merges_paren_split_across_cells()
-    test_detect_unit_multiplier_prefer_first_breaks_ties_deterministically()
-    test_item6_heading_text_extracts_caption_gap()
-    test_item6_heading_text_ignores_unrelated_item6_mentions()
-    test_item6_heading_text_prefers_captioned_match_over_toc_entry()
-    test_is_caption_only_row_requires_the_tables_own_real_years_not_any_1900_2099_int()
-    test_build_cik_history_skips_filing_that_crashes_read_html()
-    test_extract_years_scales_dollar_rows_but_not_per_share()
-    test_find_selected_financial_data_table_rejects_quarterly_and_embedded_digit_false_positives()
-    test_find_selected_financial_data_table_prefers_more_years_over_keyword_count()
-    test_row_values_collapses_colspan_duplicated_cells_before_footnote_check()
-    test_row_values_keeps_position_for_genuine_placeholder_cell()
-    test_row_values_still_drops_pure_spacer_cells()
-    test_row_values_drops_duplicated_label_text_not_a_placeholder()
-    test_build_cik_history_reads_caption_row_that_mentions_shares_in_its_text()
-    test_build_cik_history_uses_winning_tables_own_unit_caption()
-    test_build_cik_history_ignores_shares_row_caption_falls_back_to_document()
-    test_build_cik_history_prefers_item6_heading_caption_over_whole_document()
-    test_detect_unit_multiplier()
-    test_detect_unit_multiplier_handles_of_dollars_phrasing_without_in()
-    test_build_cik_history_scales_and_computes_ratios()
-    test_build_cik_history_drops_implausible_fiscal_year()
-    test_build_cik_history_attaches_shares_outstanding_only_to_current_year()

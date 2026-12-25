@@ -44,7 +44,7 @@ See `src/portfolio/CLAUDE.md` for the research status before citing any number f
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 cp .env.example .env          # optional: BOLSAI_API_KEY (paid, delisted prices), SEC_USER_AGENT (US)
 ```
 

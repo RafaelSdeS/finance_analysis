@@ -37,16 +37,13 @@ generator, not a stricter test.
 DATA group: needs a built panel.
 """
 
-import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset.paths import OUTPUT_PATH, US_OUTPUT_PATH  # noqa: E402
+from src.build_dataset.paths import OUTPUT_PATH, US_OUTPUT_PATH
 
 MARKETS = [("BR", OUTPUT_PATH, "cnpj"), ("US", US_OUTPUT_PATH, "cik")]
 _M = [(m, p) for m, p, _ in MARKETS]
@@ -282,7 +279,3 @@ def test_equity_has_no_impossible_quarter_jumps(market, path):
     assert beyond.empty, (
         f"{market}: {len(beyond)} adjacent quarters change book equity by more than "
         f"{_EQUITY_MAX_QOQ_RATIO:.0f}x across {len(tickers)} tickers: {tickers[:15]}")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-s"]))

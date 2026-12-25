@@ -4,16 +4,9 @@ test_ratios_no_inf.py
 Verifies compute_ratios() never returns a literal inf (e.g. net_revenue=0
 for a pre-revenue/holding-company ticker must yield NaN, not inf, so raw
 fundamentals parquet stays clean).
-
-Usage:
-    python tests/data_collection/test_ratios_no_inf.py
 """
 
 import math
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection.ratios import compute_ratios
 
@@ -31,7 +24,3 @@ def test_zero_denominator_yields_nan():
         "no field should ever be literal inf"
 
     print("OK: zero-denominator ratios come back as NaN, never inf")
-
-
-if __name__ == "__main__":
-    test_zero_denominator_yields_nan()

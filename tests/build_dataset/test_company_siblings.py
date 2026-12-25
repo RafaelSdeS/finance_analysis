@@ -2,22 +2,12 @@
 Test P3: company_siblings() groups share classes of the same company by cvm_code.
 
 Pure code, synthetic data — fast group.
-
-Run from project root:
-    python tests/build_dataset/test_company_siblings.py
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
-
-from src.build_dataset.loaders import company_siblings  # noqa: E402
+from src.build_dataset.loaders import company_siblings
 
 
 def test_company_siblings():
@@ -30,7 +20,3 @@ def test_company_siblings():
     assert got["4170"] == ["VALE3"], got
     assert None not in got and "" not in got, "null/blank cvm_code must be excluded"
     assert len(got) == 2, got
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

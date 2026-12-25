@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+from .console import banner
 from .paths import FILING_DATES_PATH
 
 # Tickers with fewer price rows than this carry no usable history
@@ -91,10 +92,7 @@ def filter_tickers_with_no_fundamentals(prices, fundamentals, known_no_fundament
     if known_no_fundamentals is None:
         known_no_fundamentals = KNOWN_NO_FUNDAMENTALS
 
-    print()
-    print("=" * 80)
-    print("FUNDAMENTAL COVERAGE CHECK")
-    print("=" * 80)
+    banner("FUNDAMENTAL COVERAGE CHECK")
 
     dropped_report = {
         "quarantined": {}, "known_non_company": {}, "delisted_stale": [],
@@ -188,21 +186,9 @@ def _statutory_available_date(reference_dates):
 def attach_filing_dates(fundamentals, company_info):
     """Set fundamentals_available_date to CVM's receipt date, or the statutory deadline where the
     register lacks the quarter. The deadline alone leaks data: ~9% of companies file late."""
-    print()
-    print("=" * 80)
-    print("ATTACHING FILING DATES (CVM DT_RECEB)")
-    print("=" * 80)
+    banner("ATTACHING FILING DATES (CVM DT_RECEB)")
 
     fundamentals = fundamentals.copy()
-
-    if not FILING_DATES_PATH.exists():
-        print("filing_dates.parquet missing — statutory deadlines only "
-              "(run: python -m src.data_collection.br.pipeline --mode update --steps filing_dates)")
-        fundamentals["fundamentals_available_date"] = (
-            _statutory_available_date(fundamentals["reference_date"])
-        )
-        fundamentals["filing_lag_days"] = np.nan
-        return fundamentals
 
     # a quarter can appear in both ITR and DFP registers — one row per
     # (cnpj, quarter), earliest receipt, or the merge would duplicate rows
@@ -237,10 +223,7 @@ def attach_filing_dates(fundamentals, company_info):
 
 def filter_excessive_filing_lag(fundamentals, max_lag_days=MAX_ACCEPTABLE_FILING_LAG_DAYS):
     """Drop fundamentals filed more than max_lag_days after quarter-end."""
-    print()
-    print("=" * 80)
-    print(f"FILTERING EXCESSIVE FILING LAGS (> {max_lag_days} days)")
-    print("=" * 80)
+    banner(f"FILTERING EXCESSIVE FILING LAGS (> {max_lag_days} days)")
 
     before = len(fundamentals)
 

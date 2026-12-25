@@ -3,23 +3,18 @@ test_run_alpha_diagnostic.py -- checks for run_alpha_diagnostic.make_alpha_weigh
 no-trade band (plan Phase 1.1): a name already held should survive a rank
 dip that a fresh buy wouldn't clear.
 
-Fast group (synthetic only). Run: python tests/portfolio/test_run_alpha_diagnostic.py
+Fast group (synthetic only).
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio import panel  # noqa: E402
-from src.portfolio.backtest import make_alpha_weighted_fn  # noqa: E402
-from src.portfolio.panel import window_bounds  # noqa: E402
+from src.portfolio import panel
+from src.portfolio.backtest import make_alpha_weighted_fn
+from src.portfolio.panel import window_bounds
 
 
 def test_window_bounds():
@@ -140,12 +135,7 @@ def test_run_alpha_diagnostic():
         f" -- sum={sum(w_missing.values()):.4f}")
 
 
-
 def test_tied_predictions_do_not_depend_on_universe_order():
     """The universe is a set, so its order changes per process: ties must not follow it."""
     fn = make_alpha_weighted_fn({"d": dict.fromkeys("ABCD", 0.1)}, top_frac=0.5)
     assert set(fn("d", list("ABCD"), {})) == set(fn("d", list("DCBA"), {})) == {"A", "B"}
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

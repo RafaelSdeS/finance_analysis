@@ -12,16 +12,11 @@ checkpoint) tracks consecutive empty results; past EMPTY_RUNS_SKIP_THRESHOLD
 the ticker is skipped outright except on every EMPTY_RUNS_REPROBE_INTERVAL-th
 run, which still probes for real so a genuine re-listing isn't cached as
 dead forever.
-
-Usage: python tests/data_collection/test_prices_negative_cache.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -84,8 +79,8 @@ def test_empty_runs_resets_when_ticker_saves_real_rows():
              mock.patch.object(yfc, "_bolsai_junction_date", return_value=None), \
              mock.patch.object(yfc, "_reconcile_yfinance_junction", side_effect=lambda t, p, df, j: df), \
              mock.patch.object(yfc, "_fetch_and_shape_prices",
-                                return_value=pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-01"]),
-                                                            "close": [1.0]})), \
+                                return_value=(pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-01"]),
+                                                             "close": [1.0]}), pd.DataFrame())), \
              mock.patch.object(yfc, "_merge_save", side_effect=lambda df, *a, **k: df), \
              mock.patch.object(yfc, "sleep"):
             mock_cp.load.side_effect = fake_load
@@ -109,13 +104,14 @@ def test_empty_runs_resets_when_coverage_confirmed_but_nothing_new():
              mock.patch.object(yfc, "_prices_fetch_start", return_value="2026-01-02"), \
              mock.patch.object(yfc, "_bolsai_junction_date", return_value=None), \
              mock.patch.object(yfc, "_fetch_and_shape_prices",
-                                return_value=pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-02"]),
-                                                            "close": [1.0]})), \
+                                return_value=(pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-02"]),
+                                                             "close": [1.0]}), pd.DataFrame())), \
              mock.patch.object(yfc, "_reconcile_yfinance_junction",
                                 side_effect=lambda t, p, df, j: df.iloc[0:0]), \
              mock.patch.object(yfc, "sleep"):
             mock_cp.load.side_effect = fake_load
             mock_cp.save.side_effect = fake_save
+            pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-01"])}).to_parquet(price_dir / "OK.parquet")
             yfc.collect_prices_yf(["OK"], mode="test", price_dir=price_dir,
                                    suffix="", floor="1900-01-01")
 
@@ -123,9 +119,3 @@ def test_empty_runs_resets_when_coverage_confirmed_but_nothing_new():
         assert cp["OK"].get("empty_runs", 0) == 0, \
             f"real yfinance coverage (even with nothing new past the junction) must reset empty_runs, got {cp['OK']}"
     print("OK: empty_runs resets once real coverage is confirmed, even with nothing new to save")
-
-
-if __name__ == "__main__":
-    test_negative_cache_skips_after_threshold_and_reprobes()
-    test_empty_runs_resets_when_ticker_saves_real_rows()
-    test_empty_runs_resets_when_coverage_confirmed_but_nothing_new()

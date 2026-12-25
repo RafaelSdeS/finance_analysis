@@ -62,14 +62,13 @@ def _snap(date: pd.Timestamp, index: pd.DatetimeIndex) -> pd.Timestamp:
 
 
 def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFrame,
-                  weights_fn, one_way_cost: float = ONE_WAY_COST_DEFAULT,
-                  initial_value: float = 1.0) -> tuple:
+                  weights_fn, one_way_cost: float = ONE_WAY_COST_DEFAULT) -> tuple:
     """
     prices: long DataFrame[ticker, trade_date, adj_close].
     cdi: DataFrame[trade_date, cdi], %/day.
     membership: point-in-time universe table (universe.liquid_universe()).
     weights_fn(date, universe, state) -> {ticker: weight}. Whatever is missing to 1 is cash.
-        `state` has "date", "port_value" and "prev_weights" (current weights, after drift).
+        `state` has "prev_weights" (current weights, after drift).
 
     Returns (equity_curve indexed by trade_date, rebalance_log). The log's `turnover` is
     sum(|Δw_i|) over equities, so replacing the whole book reads as 2. Moving cash is free.
@@ -85,7 +84,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
     reb_dates = pd.DatetimeIndex([_snap(d, all_dates) for d in reb_dates if d <= all_dates[-1]])
 
     prev_shares: dict = {}
-    prev_cash = initial_value
+    prev_cash = 1.0
     log_rows = []
     curve = {}
 
@@ -103,16 +102,15 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
         )
 
         current_universe = universe_mod.universe_at(membership, t)
-        raw_new_w = weights_fn(t, current_universe, {
-            "date": t, "port_value": port_value, "prev_weights": prev_w,
-        })
-        # a name with no valid price at t is dropped and its capital stays in cash
+        raw_new_w = weights_fn(t, current_universe, {"prev_weights": prev_w})
+        # A name with no valid price at t is dropped and its capital stays in cash. Sorted, because
+        # sums over a set's order differ in the last digit from one process to the next.
         new_w = {
-            tkr: w for tkr, w in raw_new_w.items()
+            tkr: w for tkr, w in sorted(raw_new_w.items())
             if w and tkr in price_t.index and pd.notna(price_t[tkr]) and price_t[tkr] > 0
         }
 
-        full_names = set(prev_w) | set(new_w)
+        full_names = sorted(set(prev_w) | set(new_w))
         delta = {tkr: new_w.get(tkr, 0.0) - prev_w.get(tkr, 0.0) for tkr in full_names}
         turnover = sum(abs(v) for v in delta.values())
         cost = one_way_cost * turnover
@@ -142,7 +140,7 @@ def run_backtest(prices: pd.DataFrame, cdi: pd.DataFrame, membership: pd.DataFra
         cash_factor = np.exp(cum_log_cdi.loc[period_dates] - cum_log_cdi.loc[t])
         total_path = equity_path + cash_after * cash_factor
         curve.update(total_path.to_dict())
-        # periods overlap by one day, with the same value on both sides
+        # periods overlap by one day: the next one overwrites it, net of its rebalance cost
 
         prev_shares = new_shares
         prev_cash = cash_after * np.exp(cum_log_cdi.loc[next_t] - cum_log_cdi.loc[t])

@@ -63,7 +63,7 @@ def solve(alpha: pd.Series, sigma: pd.DataFrame, w_prev: pd.Series, c1,
         constraints.append(cp.sum(w[equity_idx]) <= max_equity)
 
     problem = cp.Problem(objective, constraints)
-    problem.solve()
+    problem.solve(solver=cp.OSQP)  # named, so a cvxpy upgrade can't switch it
     if problem.status not in ("optimal", "optimal_inaccurate"):
         raise RuntimeError(f"optimizer did not converge: status={problem.status}")
 

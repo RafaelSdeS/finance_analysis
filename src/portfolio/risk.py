@@ -4,7 +4,6 @@ risk.py -- the risk model: covariance with Ledoit-Wolf shrinkage. The raw sample
 the optimizer would act on its noise.
 """
 
-import numpy as np
 import pandas as pd
 from sklearn.covariance import LedoitWolf
 
@@ -25,15 +24,3 @@ def add_cash_row_col(sigma: pd.DataFrame, cash_key: str = "cash") -> pd.DataFram
     sigma[cash_key] = 0.0
     sigma.loc[cash_key] = 0.0
     return sigma
-
-
-def condition_number(sigma: pd.DataFrame) -> float:
-    """Condition number. Check it before adding the cash row, which makes the matrix singular."""
-    return float(np.linalg.cond(sigma.to_numpy()))
-
-
-def is_psd(sigma: pd.DataFrame, tol: float = 1e-8) -> bool:
-    """Positive semi-definite check via eigenvalues (a small negative
-    tolerance absorbs floating-point noise around exact-zero eigenvalues)."""
-    eigvals = np.linalg.eigvalsh(sigma.to_numpy())
-    return bool(np.all(eigvals >= -tol))

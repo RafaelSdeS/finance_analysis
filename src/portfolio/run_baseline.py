@@ -34,8 +34,6 @@ def main(top_n: int = 50):
     print("Loading BOVA11 / 100% CDI baselines...")
     bova_curve, cdi_only_curve = reference_curves(eq_curve.index, cdi)
 
-    # selic is already a loaded column (feature_columns()'s MACRO group, same
-    # source the merged dataset's macro join uses) -- no need for a second file.
     selic_daily = (df[["trade_date", "selic"]].drop_duplicates().sort_values("trade_date")
                    .set_index("trade_date")["selic"])
 
@@ -44,7 +42,7 @@ def main(top_n: int = 50):
         ("BOVA11 buy-and-hold", bova_curve, _NO_REBALANCE_LOG),
         ("100% CDI", cdi_only_curve, _NO_REBALANCE_LOG),
     ):
-        print_report(name, full_report(curve, log, selic_daily=selic_daily))
+        print_report(name, full_report(curve, log, selic_daily=selic_daily, cdi_daily=cdi.set_index("trade_date")["cdi"]))
 
 
 if __name__ == "__main__":

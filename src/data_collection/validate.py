@@ -221,14 +221,3 @@ def validate_corporate_events(df: pd.DataFrame) -> ValidationResult:
     if (df["factor"] <= 0).any():
         r.error(f"{(df['factor'] <= 0).sum()} rows with factor <= 0")
     return r
-
-
-def validate_sectors(df: pd.DataFrame) -> ValidationResult:
-    r = ValidationResult()
-    if df.empty:
-        r.error("empty dataframe")
-        return r
-    missing = [c for c in ("name", "count") if c not in df.columns]
-    if missing:
-        r.error(f"missing columns: {missing}")
-    return r

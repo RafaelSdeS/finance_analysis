@@ -12,16 +12,11 @@ instantly and correctly. Nothing in the code would have caught this on its
 own; it would have silently mislabeled the rest of a 10,432-ticker run.
 MAX_CONSECUTIVE_FAILURES aborts loudly instead once a failure streak gets
 implausibly long for a genuine coverage gap.
-
-Usage: python tests/data_collection/test_prices_consecutive_failures.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 import pytest
@@ -31,7 +26,7 @@ from src.data_collection.yf import prices as yfc
 
 def _run(tickers, fetch_results, price_dir, skip_existing=False, workers=1):
     """fetch_results: dict ticker -> return value for _fetch_and_shape_prices
-    (None = no coverage/failure, a DataFrame = success)."""
+    (None = no coverage/failure, _fake_price_df() = success)."""
     with mock.patch.object(yfc, "checkpoint") as mock_cp, \
          mock.patch.object(yfc, "_prices_fetch_start", return_value="2020-01-01"), \
          mock.patch.object(yfc, "_bolsai_junction_date", return_value=None), \
@@ -45,7 +40,8 @@ def _run(tickers, fetch_results, price_dir, skip_existing=False, workers=1):
 
 
 def _fake_price_df():
-    return pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-01"]), "close": [1.0]})
+    """(prices, dividends), as _fetch_and_shape_prices returns them."""
+    return pd.DataFrame({"trade_date": pd.to_datetime(["2026-01-01"]), "close": [1.0]}), pd.DataFrame()
 
 
 def test_long_failure_streak_aborts_loudly():
@@ -165,7 +161,3 @@ def test_tickers_that_stopped_trading_do_not_count_as_failures(tmp_path):
     _run(dead, nothing, tmp_path)
     with pytest.raises(RuntimeError, match="consecutive"):
         _run(live[:5] + dead + live[5:], nothing, tmp_path)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

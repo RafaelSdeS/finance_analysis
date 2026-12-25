@@ -17,7 +17,7 @@ changing code there: [collection](src/data_collection/CLAUDE.md), [build](src/bu
 ## Setup
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
 cp .env.example .env      # optional: BOLSAI_API_KEY (paid, delisted BR prices only), SEC_USER_AGENT (US)
 ```
 
@@ -38,7 +38,7 @@ python -m src.data_collection.us.pipeline                     # US; --steps, --t
 # 2. Build
 python -m src.build_dataset.build_ml_dataset     # data/processed/ml_dataset.parquet + terminal_events.parquet
 python -m src.build_dataset.build_us_dataset     # data/processed/us_ml_dataset.parquet
-python -m src.build_dataset.scale_features       # train-only scaler; rerun after each BR build
+python -m src.build_dataset.manifest A.manifest.json B.manifest.json   # which columns differ between two builds
 
 # 3. Portfolio
 python -m src.portfolio.run_baseline             # equal-weight, BOVA11 and CDI
@@ -74,7 +74,7 @@ ruff check .
   still works alone with its full report.
 - New tests: `test_*` functions with bare `assert`. Never return a count: pytest ignores it.
 - **Refactors must not change the dataset.** Unit tests have missed real merge bugs before. Build before and
-  after, then compare every column exactly. The build is deterministic.
+  after, then compare the two manifests: they hold a hash of every column. The build is deterministic.
 
 ## Rules that hold everywhere
 
@@ -85,7 +85,10 @@ ruff check .
   `tests/build_dataset/test_unit_scale_invariants.py`.
 - **NaN beats a wrong number.** A value that cannot be trusted is masked and flagged, never filled silently.
 - Feature engineering belongs in Stage 2, not downstream.
-- Never hardcode a train or test date: windows come from `split_config.json` through `manifest.iter_fit_windows()`.
+- Never hardcode a train or test date: windows come from `split_config.json` through `manifest.iter_fit_windows()`. The BR
+  boundaries are frozen in `src/build_dataset/frozen_split.json`; a rebuild must not move them.
+- **Every result says where it came from.** Manifests, saved backtests and `data/raw/<market>/collections.jsonl` record the
+  commit (with `-dirty` for uncommitted code), package versions and inputs (`src/provenance.py`).
 - Paths are absolute, built from `Path(__file__)`.
 
 ## Data on disk
@@ -96,11 +99,14 @@ Nothing under `data/` is versioned.
 |---|---|---|
 | `data/raw/br/` | 1,301 price and 586 fundamentals files, dividends, macro, CVM cache | Free sources rebuild most of it. **Delisted prices need paid BolsAI calls**, so keep a backup |
 | `data/raw/us/` | empty today | Free re-collection (yfinance, SEC, FRED) |
-| `data/processed/` | datasets, manifests, `split_config.json`, `dataset_v{N}/` snapshots, scalers | Rebuild |
+| `data/processed/` | datasets, manifests, `split_config.json`, `dataset_v{N}/` snapshots | Rebuild |
 | `artifacts/` | logs, checkpoints, backtest runs, `trials.csv` | Backtest history is not rebuildable |
 
 - BR data on disk was refreshed on 2026-12-23: prices to 2026-12-22, fundamentals to 2026-09-30. The dataset starts in
   2010; raw prices go back to 2000. Backup: `~/backups/finance_br_raw_2026-12-23.tar.gz`.
+- Two repairs ran on top of it on 2026-12-25: dividends paid before a split, and fundamentals of companies whose year doesn't
+  end in December. The files they replaced are in `~/backups/finance_br_dividends_2026-12-25.tar.gz` and
+  `~/backups/finance_br_fundamentals_2026-12-25.tar.gz`.
 - With data on disk, 12 tests fail because of known data defects. `docs/NEXT_STEPS.md` lists them.
 - Last versioned copy: tag `data-br-2026-08-26` (`git restore --source=data-br-2026-08-26 -- data/raw/br`), prices to
   2026-08-24. It holds every delisted ticker's history.

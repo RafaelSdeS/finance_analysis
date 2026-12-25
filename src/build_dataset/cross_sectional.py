@@ -6,6 +6,8 @@ on the same date at once, so they can't run on a ticker-batch in isolation.
 import numpy as np
 import pandas as pd
 
+from .console import banner
+
 # float32 (~7 digits) is far more precision than any z-score, percentile or beta here
 # carries, and this stage holds the whole universe at once: at US scale the 12 output
 # columns cost 0.74GB instead of 1.47GB, and Pass 3 keeps them resident throughout.
@@ -45,10 +47,7 @@ def compute_cross_sectional_features(df, benchmark):
     companies that survived into it. BOVA11 is never a row of the output.
     """
 
-    print()
-    print("=" * 80)
-    print("COMPUTING CROSS-SECTIONAL (MARKET/SECTOR) FEATURES")
-    print("=" * 80)
+    banner("COMPUTING CROSS-SECTIONAL (MARKET/SECTOR) FEATURES")
 
     # --- MEMORY SHAPE ---
     # The whole universe is in memory here, so frame width is a hard constraint. At US scale

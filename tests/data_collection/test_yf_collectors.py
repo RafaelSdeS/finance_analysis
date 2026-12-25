@@ -5,23 +5,17 @@ _prices_fetch_start(), the staleness-anchor fix for `--mode update` (CLAUDE.md:
 without it, a dividend paid after one quarter's fetch would permanently fail
 to propagate back into that quarter's already-stored adj_close -- one silent,
 cumulative discontinuity per update, forever).
-
-Run from project root: python tests/data_collection/test_yf_collectors.py
 """
 
-import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 import yfinance as yf
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.data_collection import checkpoint, config, validate  # noqa: E402
-from src.data_collection.ratios import compute_ratios  # noqa: E402
-from src.data_collection.yf._common import (  # noqa: E402
+from src.data_collection import checkpoint, config, validate
+from src.data_collection.ratios import compute_ratios
+from src.data_collection.yf._common import (
     TRUSTED_MIN_YF_ROWS,
     _bolsai_junction_date,
     _prices_fetch_start,
@@ -31,11 +25,16 @@ from src.data_collection.yf._common import (  # noqa: E402
     _seed_last_date,
     _yf_symbol,
 )
-from src.data_collection.yf.dividends import collect_dividends_yf  # noqa: E402
-from src.data_collection.yf.prices import (  # noqa: E402
+from src.data_collection.yf.dividends import collect_dividends_yf
+from src.data_collection.yf.prices import (
     _drop_incomplete_today,
     _fetch_and_shape_prices,
 )
+
+
+def _prices_only(*args, **kwargs):
+    fetched = _fetch_and_shape_prices(*args, **kwargs)
+    return None if fetched is None else fetched[0]
 
 
 def test_yf_collectors():
@@ -58,7 +57,6 @@ def test_yf_collectors():
     print("compute_ratios: OK")
 
     import tempfile
-    from pathlib import Path
     with tempfile.TemporaryDirectory() as tmp:
         seed_path = Path(tmp) / "PETR4.parquet"
         cp = {"PETR4": {"last_date": "2026-01-01"}}
@@ -212,7 +210,7 @@ def test_yf_collectors():
                                   "Volume": [100, 100, 100], "Stock Splits": [0.0, 0.0, 0.0]}, index=_idx3)
 
     with mock.patch.object(yf, "Ticker", _FakeTickerSingleRequest):
-        out = _fetch_and_shape_prices("SINGLEREQ", "2020-01-01", suffix="")
+        out = _prices_only("SINGLEREQ", "2020-01-01", suffix="")
     assert _FakeTickerSingleRequest.call_count == 1, \
         f"must call history() exactly once per ticker, got {_FakeTickerSingleRequest.call_count}"
     assert list(out["adj_close"]) == [1.0, 2.0, 3.0]
@@ -227,7 +225,7 @@ def test_yf_collectors():
                                   "Volume": [100], "Stock Splits": [0.0]}, index=_idx3[:1])
 
     with mock.patch.object(yf, "Ticker", _FakeTickerNoAdjClose):
-        out = _fetch_and_shape_prices("NOADJ", "2020-01-01", suffix="")
+        out = _prices_only("NOADJ", "2020-01-01", suffix="")
     assert out is None, "a response missing 'Adj Close' entirely must be skipped cleanly, not KeyError"
     print("_fetch_and_shape_prices missing Adj Close guard: OK")
 
@@ -243,7 +241,7 @@ def test_yf_collectors():
                                   "Volume": [100, 100], "Stock Splits": [0.0, 0.0]}, index=idx)
 
     with mock.patch.object(yf, "Ticker", _FakeTickerNegativeAdjClose):
-        out = _fetch_and_shape_prices("NEGADJ", "2020-01-01", suffix="")
+        out = _prices_only("NEGADJ", "2020-01-01", suffix="")
     bad_row = out.loc[out["trade_date"] == "2020-01-02"].iloc[0]
     assert pd.isna(bad_row["adj_close"]), "a negative adj_close must be masked to NaN, not written as-is"
     assert pd.isna(bad_row["adj_open"]) and pd.isna(bad_row["adj_high"]) and pd.isna(bad_row["adj_low"]), \
@@ -268,7 +266,7 @@ def test_yf_collectors():
                                   "Adj Close": close, "Volume": [100, 100]}, index=idx)
 
     with mock.patch.object(yf, "Ticker", _FakeTickerCorruptedPrice):
-        out = _fetch_and_shape_prices("CORRUPT", "2020-01-01", suffix="")
+        out = _prices_only("CORRUPT", "2020-01-01", suffix="")
     assert out is None, "a ticker with an implausible (multi-trillion) Close must be skipped entirely, not partially written"
     print("_fetch_and_shape_prices implausible-price guard: OK")
 
@@ -288,7 +286,7 @@ def test_yf_collectors():
                                   "Stock Splits": [0.0, 2.0, 0.0]}, index=_idx3)  # 2:1 split on day 2
 
     with mock.patch.object(yf, "Ticker", _FakeTickerSplit):
-        out = _fetch_and_shape_prices("SPLIT", "2020-01-01", suffix="")
+        out = _prices_only("SPLIT", "2020-01-01", suffix="")
     pre = out.loc[out["trade_date"] == "2020-01-01"].iloc[0]
     assert pre["open"] == 20.0 and pre["close"] == 20.0, \
         f"pre-split row must be reverse-adjusted by the 2:1 ratio read from Stock Splits, got {pre}"
@@ -446,7 +444,3 @@ def test_yf_collectors():
         assert calls[1] == expected_start, \
             f"second run must resume from checked_through+1, not re-walk from floor -- got {calls[1]}"
     print("collect_dividends_yf checked_through fallback: OK")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

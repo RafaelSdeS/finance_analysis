@@ -11,6 +11,7 @@ import logging
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from . import http
 from .crosswalk import CROSSWALK_PATH
 
@@ -21,7 +22,7 @@ OUTPUT_PATH = config.CVM_DIR / "delist_events.parquet"
 
 
 def build_delist_events() -> pd.DataFrame:
-    """ticker -> cnpj, delist_date, motivo_cancel, sit. sit == 'ATIVO' for a ticker that stopped
+    """ticker -> cnpj, delist_date, motivo_cancel, sit, sector. sit == 'ATIVO' for a ticker that stopped
     trading means an unspliced rename, not a delisting."""
     text = http.fetch_csv_url(CAD_URL)
     if text is None:
@@ -40,7 +41,7 @@ def build_delist_events() -> pd.DataFrame:
 
     xwalk = pd.read_parquet(CROSSWALK_PATH)[["ticker", "cnpj"]].dropna(subset=["cnpj"])
     merged = xwalk.merge(
-        cad[["cnpj", "delist_date", "MOTIVO_CANCEL", "SIT"]], on="cnpj", how="inner"
+        cad[["cnpj", "delist_date", "MOTIVO_CANCEL", "SIT", "SETOR_ATIV"]], on="cnpj", how="inner"
     )
     out = pd.DataFrame({
         "ticker": merged["ticker"],
@@ -48,10 +49,9 @@ def build_delist_events() -> pd.DataFrame:
         "delist_date": merged["delist_date"],
         "motivo_cancel": merged["MOTIVO_CANCEL"],
         "sit": merged["SIT"],
+        "sector": merged["SETOR_ATIV"],
     })
-
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(OUTPUT_PATH, index=False)
+    write_parquet(out, OUTPUT_PATH)
     log.info("delist_events: %d tickers resolved (%d with a cancellation reason) -> %s",
               len(out), out["motivo_cancel"].notna().sum(), OUTPUT_PATH)
     return out

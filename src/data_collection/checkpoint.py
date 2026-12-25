@@ -32,7 +32,9 @@ def save(name: str, mode: str, data: dict) -> None:
         p = _path(name, mode)
         p.parent.mkdir(parents=True, exist_ok=True)
         data = {**data, "last_update": datetime.now(timezone.utc).isoformat()}
-        p.write_text(json.dumps(data, indent=2, default=str))
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, default=str))
+        tmp.replace(p)
 
 
 # Probe a skipped ticker again every Nth run, so one outage can't blacklist it forever. Same as

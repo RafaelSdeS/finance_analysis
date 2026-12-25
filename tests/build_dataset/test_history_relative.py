@@ -2,19 +2,11 @@
 """
 Per-ticker own-history z-scores (compute_history_relative_features): no-lookahead, warm-up prefix shape,
 quarterly (not daily-redundant) fundamentals rolling, and NaN/IQR=0 handling.
-
-Run from project root: python tests/build_dataset/test_history_relative.py
-or: pytest tests/build_dataset/test_history_relative.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset.features import (
     DAILY_ZHIST_COLS,
@@ -171,7 +163,3 @@ def test_zhist_continuous_across_ticker_history_boundary() -> None:
         "first quarter past the splice boundary should already have >= "
         f"{FUND_ZHIST_MIN_QUARTERS} quarters of combined history and must not be NaN"
     )
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

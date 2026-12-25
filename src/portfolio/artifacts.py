@@ -1,6 +1,6 @@
 """
 artifacts.py -- saves backtest runs, so they can be re-analyzed without retraining, and logs every
-run to trials.csv: the number of configurations tried is what the deflated Sharpe corrects for.
+configuration to trials.csv: the number tried is what the deflated Sharpe corrects for.
 """
 
 import hashlib
@@ -11,8 +11,16 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.build_dataset.paths import OUTPUT_PATH, SPLIT_CONFIG_PATH
+from src.provenance import provenance
+
 BACKTEST_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "backtests"
 TRIAL_LOG_PATH = BACKTEST_DIR / "trials.csv"
+
+# Configurations compared before trials.csv existed: the 16 counted in PORTFOLIO_IMPROVEMENT_PLAN.md
+# (Phase V), minus the two that were run again later and are in the file.
+UNLOGGED_TRIALS = 14
+_NOT_CONFIG = ["timestamp", "excess_cdi_sharpe", "info_ratio_vs_ew", "rank_ic_mean"]
 
 
 def _config_hash(config: dict) -> str:
@@ -21,14 +29,24 @@ def _config_hash(config: dict) -> str:
     return hashlib.sha1(blob.encode()).hexdigest()[:10]
 
 
-def save_run(config: dict, **series_and_frames) -> Path:
-    """Save one run: the parameters that define it, plus any named Series/DataFrames. Returns its
-    directory. Pickled, not parquet, because rebalance logs have a dict-valued column."""
+def _dataset_identity() -> dict:
+    """Which dataset is on disk, and its split. `content_sha256` is equal for equal data, whenever
+    it was built; None for a dataset built before the manifest recorded it."""
+    manifest = json.loads(OUTPUT_PATH.with_suffix(".manifest.json").read_text())
+    keys = ("content_sha256", "built_at", "git_commit", "git_dirty")
+    return {**{k: manifest.get(k) for k in keys}, "split": json.loads(SPLIT_CONFIG_PATH.read_text())}
+
+
+def save_run(config: dict, params: dict, **series_and_frames) -> Path:
+    """Save one run and return its directory. `config`: what the caller chose, and what names the
+    run. `params`: the fixed settings behind it (model, cost, embargo). Pickled, not parquet,
+    because rebalance logs have a dict-valued column."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    run_id = f"{stamp}_{_config_hash(config)}"
-    path = BACKTEST_DIR / run_id
+    path = BACKTEST_DIR / f"{stamp}_{_config_hash(config)}"
     path.mkdir(parents=True, exist_ok=True)
     (path / "config.json").write_text(json.dumps(config, indent=1, default=str))
+    (path / "provenance.json").write_text(json.dumps(
+        {"code": provenance(), "dataset": _dataset_identity(), "params": params}, indent=1, default=str))
     with open(path / "data.pkl", "wb") as f:
         pickle.dump(series_and_frames, f)
     return path
@@ -43,49 +61,33 @@ def load_run(path) -> dict:
     return {"config": config, **data}
 
 
-def latest_run(name_contains: str = "") -> Path:
-    """Most recent run directory, optionally only those whose name contains a substring."""
-    runs = sorted(p for p in BACKTEST_DIR.glob("*") if p.is_dir() and name_contains in p.name)
+def latest_run() -> Path:
+    """Most recent run directory."""
+    runs = sorted(p for p in BACKTEST_DIR.glob("*") if p.is_dir())
     if not runs:
-        raise FileNotFoundError(
-            f"no saved runs in {BACKTEST_DIR}" + (f" matching {name_contains!r}" if name_contains else ""))
+        raise FileNotFoundError(f"no saved runs in {BACKTEST_DIR}")
     return runs[-1]
 
 
 def append_trial_log(config: dict, metrics: dict) -> None:
-    """Append the config and key metrics to trials.csv; its row count is the honest n_trials."""
-    row = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"), **config, **metrics}
+    """Add one evaluated configuration to trials.csv. Rewrites the file, so that a config with new
+    keys adds columns instead of misaligning the old rows."""
+    row = pd.DataFrame([{"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                         **config, **metrics}])
+    if TRIAL_LOG_PATH.exists():
+        # round_trip: the default parser changes the last digit of old rows at every rewrite
+        old = pd.read_csv(TRIAL_LOG_PATH, float_precision="round_trip")
+        row = pd.concat([old, row], ignore_index=True)
     BACKTEST_DIR.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([row]).to_csv(TRIAL_LOG_PATH, mode="a", header=not TRIAL_LOG_PATH.exists(), index=False)
+    tmp = TRIAL_LOG_PATH.with_suffix(".tmp")
+    row.to_csv(tmp, index=False)
+    tmp.replace(TRIAL_LOG_PATH)
 
 
-if __name__ == "__main__":
-    import shutil
-    import tempfile
-
-    tmp = Path(tempfile.mkdtemp())
-    orig_dir, orig_log = BACKTEST_DIR, TRIAL_LOG_PATH
-    import src.portfolio.artifacts as _self
-    _self.BACKTEST_DIR = tmp
-    _self.TRIAL_LOG_PATH = tmp / "trials.csv"
-
-    curve = pd.Series([1.0, 1.02, 1.01], index=pd.date_range("2020-01-01", periods=3))
-    log = pd.DataFrame({"date": curve.index, "weights": [{"A": 0.5, "B": 0.5}] * 3})
-    config = {"top_frac": 0.6, "hold_frac": 0.75, "window": "full"}
-
-    run_path = _self.save_run(config, alpha_curve=curve, alpha_log=log)
-    loaded = _self.load_run(run_path)
-    assert loaded["config"] == config, "config didn't round-trip"
-    assert loaded["alpha_curve"].equals(curve), "curve didn't round-trip"
-    assert loaded["alpha_log"]["weights"].iloc[0] == {"A": 0.5, "B": 0.5}, "dict column didn't round-trip"
-    assert _self.latest_run() == run_path, "latest_run didn't find the just-saved run"
-
-    _self.append_trial_log(config, {"sharpe": 0.8})
-    _self.append_trial_log({**config, "top_frac": 0.5}, {"sharpe": 0.6})
-    trials = pd.read_csv(_self.TRIAL_LOG_PATH)
-    assert len(trials) == 2, "trial log didn't accumulate rows across calls"
-    assert set(trials["top_frac"]) == {0.6, 0.5}, "trial log didn't capture per-row config"
-
-    shutil.rmtree(tmp)
-    print("artifacts self-check OK | save/load round-trips config + curves + dict columns; "
-          "trial log accumulates")
+def count_trials() -> int:
+    """Distinct configurations ever compared: n_trials for the deflated Sharpe. Repeating one on
+    newer data doesn't count again."""
+    if not TRIAL_LOG_PATH.exists():
+        return UNLOGGED_TRIALS
+    trials = pd.read_csv(TRIAL_LOG_PATH)
+    return UNLOGGED_TRIALS + len(trials.drop(columns=_NOT_CONFIG, errors="ignore").drop_duplicates())

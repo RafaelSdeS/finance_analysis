@@ -3,16 +3,8 @@ dividends) off disk into concatenated DataFrames."""
 
 import pandas as pd
 
+from .console import banner
 from .paths import COMPANY_INFO_PATH, DIVIDENDS_DIR, FUNDAMENTALS_DIR, PRICES_DIR
-
-# Columns the fundamentals API doesn't actually populate
-FUNDAMENTALS_NULL_COLS = [
-    "sector",
-    "subsector",
-    "segment",
-    "listing_segment",
-    "stock_type",
-]
 
 # US-only collection metadata (source files and forms), dropped before the merge widens the
 # daily panel. `fds_multiplier` isn't here: it was applied to the values.
@@ -39,10 +31,7 @@ def load_prices(dir=None, tickers=None, columns=None, quiet=False):
         raise FileNotFoundError(f"no price files in {dir} -- run Stage 1 (src.data_collection) first")
 
     if not quiet:
-        print()
-        print("=" * 80)
-        print("LOADING PRICES")
-        print("=" * 80)
+        banner("LOADING PRICES")
 
     for file in files:
         if not quiet:
@@ -89,10 +78,7 @@ def load_fundamentals(dir=None, optimize_dtypes=False, tickers=None, quiet=False
         files = [f for f in files if f.stem in tickers]
 
     if not quiet:
-        print()
-        print("=" * 80)
-        print("LOADING FUNDAMENTALS")
-        print("=" * 80)
+        banner("LOADING FUNDAMENTALS")
 
     for file in files:
         if not quiet:
@@ -109,14 +95,6 @@ def load_fundamentals(dir=None, optimize_dtypes=False, tickers=None, quiet=False
 
     fundamentals = pd.concat(dfs, ignore_index=True, sort=False)
     del dfs
-
-    cols_to_drop = [
-        c for c in FUNDAMENTALS_NULL_COLS
-        if c in fundamentals.columns
-    ]
-    if cols_to_drop:
-        fundamentals = fundamentals.drop(columns=cols_to_drop)
-        say(f"Dropped always-null columns: {cols_to_drop}")
 
     # company_info has a better one
     if "corporate_name" in fundamentals.columns:
@@ -154,10 +132,7 @@ def load_fundamentals(dir=None, optimize_dtypes=False, tickers=None, quiet=False
 
 def load_company_info():
 
-    print()
-    print("=" * 80)
-    print("LOADING COMPANY INFO")
-    print("=" * 80)
+    banner("LOADING COMPANY INFO")
 
     df = pd.read_parquet(COMPANY_INFO_PATH)
 
@@ -186,10 +161,7 @@ def load_dividends(dir=None):
     dfs = []
     files = sorted(dir.glob("*.parquet"))
 
-    print()
-    print("=" * 80)
-    print("LOADING DIVIDENDS")
-    print("=" * 80)
+    banner("LOADING DIVIDENDS")
 
     for file in files:
         print(f"Loading: {file.name}")
@@ -200,8 +172,8 @@ def load_dividends(dir=None):
     dividends = pd.concat(dfs, ignore_index=True)
     dividends = dividends.sort_values(["ticker", "ex_date"])
 
-    # No real per-share dividend comes near this. PDGR3's file has values in the hundreds of
-    # millions (vendor error); a threshold also catches the next ticker with the same problem.
+    # No real per-share dividend comes near this. PDGR3's do: its 2008-2012 dividends still carry
+    # a split factor of 1e-16 that nothing can undo reliably.
     implausible = dividends["value_per_share"].abs() > 1000
     if implausible.any():
         print(f"Dropping {implausible.sum()} dividend rows with implausible "

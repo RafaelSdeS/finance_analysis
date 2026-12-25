@@ -23,6 +23,7 @@ import sys
 import pandas as pd
 
 from .. import config
+from ..runlog import recorded
 from ..sec import company_info, crosswalk, fundamentals, universe
 from ..yf.dividends import collect_dividends_yf
 from ..yf.prices import collect_prices_yf
@@ -120,8 +121,13 @@ def main():
     steps = args.steps or list(STEPS)
     tickers = [t.upper() for t in args.tickers] if args.tickers else None
 
-    ok = run(steps, tickers, args.mode, dry_run=args.dry_run)
-    sys.exit(0 if ok else 1)
+    if args.dry_run:
+        run(steps, tickers, args.mode, dry_run=True)
+        return
+    with recorded(config.US_RAW_DIR, command="us.pipeline", mode=args.mode, stages=steps,
+                  tickers=tickers) as entry:
+        entry["ok"] = run(steps, tickers, args.mode)
+    sys.exit(0 if entry["ok"] else 1)
 
 
 if __name__ == "__main__":

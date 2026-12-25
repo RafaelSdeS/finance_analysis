@@ -29,6 +29,8 @@ SMOOTHED_SIGNAL_COL = "earnings_yield_vs_selic_smoothed"
 SMOOTHED_WINDOW_QUARTERS = 20   # 5y of filings, same convention as
 SMOOTHED_MIN_QUARTERS = 8       # build_dataset/features.py's FUND_ZHIST_*
 
+INPUT_COLS = ("net_income", "market_cap", "reference_date", "selic", SIGNAL_COL)
+
 
 def add_smoothed_earnings_yield(df: pd.DataFrame, window_quarters: int = SMOOTHED_WINDOW_QUARTERS,
                                  min_quarters: int = SMOOTHED_MIN_QUARTERS) -> pd.DataFrame:
@@ -38,18 +40,18 @@ def add_smoothed_earnings_yield(df: pd.DataFrame, window_quarters: int = SMOOTHE
     fundamentals are quarterly values repeated across daily rows) and divides by the
     daily-re-anchored market_cap.
 
-    Needs ticker/trade_date/reference_date/net_income/market_cap/selic. Adds
-    `earnings_yield_smoothed` and `earnings_yield_vs_selic_smoothed`.
+    Pass each ticker's whole history, not just its rows inside the universe, or the window
+    averages only the filings made while it was in. Needs ticker, reference_date, net_income,
+    market_cap and selic. Adds `net_income_smoothed`, `earnings_yield_smoothed` and
+    `earnings_yield_vs_selic_smoothed` to `df` itself, and returns it.
     """
-    result = []
-    for _, g in df.groupby("ticker", sort=False):
-        g = g.sort_values("trade_date").copy()
-        q = g.drop_duplicates("reference_date").set_index("reference_date").sort_index()
-        avg_net_income = q["net_income"].rolling(window_quarters, min_periods=min_quarters).mean()
-        g["net_income_smoothed"] = g["reference_date"].map(avg_net_income)
-        result.append(g)
-    df = pd.concat(result, ignore_index=True)
-
+    key = ["ticker", "reference_date"]
+    # rows before the first filing have no reference_date: they must not count as a filing
+    filings = df[[*key, "net_income"]].dropna(subset=["reference_date"]).drop_duplicates(key).sort_values(key)
+    filings["net_income_smoothed"] = filings.groupby("ticker")["net_income"].transform(
+        lambda s: s.rolling(window_quarters, min_periods=min_quarters).mean())
+    df["net_income_smoothed"] = df[key].merge(
+        filings.drop(columns="net_income"), on=key, how="left")["net_income_smoothed"].to_numpy()
     df["earnings_yield_smoothed"] = df["net_income_smoothed"] / df["market_cap"]
     selic_annualized = (1 + df["selic"] / 100) ** 252 - 1
     df[SMOOTHED_SIGNAL_COL] = df["earnings_yield_smoothed"] - selic_annualized
@@ -86,3 +88,13 @@ def equity_exposure(df: pd.DataFrame, reb_dates: pd.DatetimeIndex,
               f"{col!r} history yet and fell back to base={base:.0%} -- a high fraction here means "
               "the overlay was mostly a flat cash weight, not an active signal, over that span")
     return capped.fillna(base).to_dict()
+
+
+def smoothed_exposure(df: pd.DataFrame, reb_dates: pd.DatetimeIndex) -> dict:
+    """equity_exposure() on the smoothed signal load_panel() adds, the one the drivers trade: the
+    raw one was found to be mistimed (PORTFOLIO_IMPROVEMENT_PLAN.md, Phase 3.1)."""
+    print("Computing contrarian equity exposure (smoothed earnings yield vs SELIC)...")
+    exposure = equity_exposure(df, reb_dates, col=SMOOTHED_SIGNAL_COL)
+    exp = pd.Series(exposure)
+    print(f"  exposure: {exp.min():.0%}..{exp.max():.0%} (median {exp.median():.0%}) across {len(exp)} rebalances")
+    return exposure

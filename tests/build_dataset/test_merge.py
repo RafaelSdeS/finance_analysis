@@ -2,18 +2,10 @@
 """
 Merge operations: prices+fundamentals (filing-lag no-lookahead), company
 info, and dividends. Mirrors src/build_dataset/merge.py.
-
-Run from project root: python tests/build_dataset/test_merge.py
-or: pytest tests/build_dataset/test_merge.py -v
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset import merge
 from src.build_dataset.merge import (
@@ -542,7 +534,3 @@ def test_merge_macro_selic_trend_no_ticker_boundary_leak(tmp_path, monkeypatch) 
     # regardless of which ticker owns which rows.
     expected = selic_vals[20] - selic_vals[0]
     assert approx(result.loc[("B", dates[20]), "selic_trend_20d"], expected)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

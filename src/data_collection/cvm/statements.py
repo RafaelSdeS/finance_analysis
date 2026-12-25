@@ -2,7 +2,7 @@
 
 import logging
 import re
-from datetime import date
+from functools import partial
 
 import pandas as pd
 
@@ -91,17 +91,13 @@ def bpp_column(code: str, desc: str) -> str | None:
     return None
 
 
-def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
+def _parse_year(zf, year: int, doc: str) -> pd.DataFrame | None:
     """One year's DRE+BPA+BPP+DFC_MI as long rows: cnpj, reference_date, col, value. Consolidated
     figures win over individual ones.
 
     depr_amort stays cumulative here; load_statements() turns it into quarters, which needs the
     whole year.
     """
-    zf = http.fetch_zip(doc, year)
-    if zf is None:
-        return None
-
     frames = []
     for stmt in ("DRE", "BPA", "BPP", "DFC_MI"):
         for scope in ("con", "ind"):
@@ -161,25 +157,35 @@ def _parse_statement_year(doc: str, year: int) -> pd.DataFrame | None:
 
 
 def collect_statements() -> None:
-    """Download+cache one parquet per (doc, year); skip existing except current year."""
-    config.CVM_DIR.mkdir(parents=True, exist_ok=True)
-    current = date.today().year
+    """Quarterly (ITR) and annual (DFP) statements, one cached parquet per document and year."""
     for doc in ("ITR", "DFP"):
-        for year in range(http.START_YEAR, current + 1):
-            out = config.CVM_DIR / f"stmt_{doc.lower()}_{year}.parquet"
-            if out.exists() and year < current:
-                continue
-            df = _parse_statement_year(doc, year)
-            if df is None or df.empty:
-                log.info("%s %d: nothing published", doc, year)
-                continue
-            df.to_parquet(out, index=False)
-            log.info("%s %d: %d rows -> %s", doc, year, len(df), out.name)
+        http.refresh_years(doc, f"stmt_{doc.lower()}", partial(_parse_year, doc=doc))
+
+
+def _add_fiscal_year(itr: pd.DataFrame, dfp: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Both frames with `fy`, the month the fiscal year ends in (as year*12 + month), and `fq`, the
+    quarter within it. An ITR takes the year-end month of the company's next annual report, or of
+    its last one when the next isn't out yet; December when there is none at all."""
+    ends = dfp[["cnpj", "reference_date"]].assign(end_month=dfp["reference_date"].dt.month).sort_values("reference_date")
+    itr = itr.sort_values("reference_date")
+    end_month = pd.Series(float("nan"), index=itr.index)
+    for direction in ("forward", "backward"):
+        found = pd.merge_asof(itr[["cnpj", "reference_date"]], ends, on="reference_date", by="cnpj",
+                              direction=direction)["end_month"]
+        end_month = end_month.fillna(pd.Series(found.to_numpy(), index=itr.index))
+    end_month = end_month.fillna(12)
+
+    month = itr["reference_date"].dt.month
+    months_left = (end_month - month) % 12
+    itr = itr.assign(fy=itr["reference_date"].dt.year * 12 + month + months_left, fq=4 - months_left / 3)
+    dfp = dfp.assign(fy=dfp["reference_date"].dt.year * 12 + dfp["reference_date"].dt.month, fq=4.0)
+    return itr, dfp
 
 
 def load_statements() -> pd.DataFrame:
-    """All cached years as one row per cnpj+reference_date. Q4 flow = annual − (Q1+Q2+Q3), NaN
-    when an interim quarter is missing. Balance items are point-in-time."""
+    """All cached years as one row per cnpj+reference_date. Fourth-quarter flow = annual − the three
+    interim quarters of the same FISCAL year, NaN when one is missing. Balance items are
+    point-in-time."""
     files = sorted(config.CVM_DIR.glob("stmt_*.parquet"))
     if not files:
         raise RuntimeError("no statement caches — run collect_statements() first")
@@ -188,59 +194,27 @@ def load_statements() -> pd.DataFrame:
     wide = (long.pivot_table(index=["cnpj", "reference_date", "report_type"],
                              columns="col", values="value", aggfunc="first")
                 .reset_index())
+    itr, dfp = _add_fiscal_year(wide[wide["report_type"] == "ITR"], wide[wide["report_type"] == "DFP"])
 
-    itr = wide[wide["report_type"] == "ITR"].copy()
-    dfp = wide[wide["report_type"] == "DFP"].copy()
+    # the DFP row becomes the fourth quarter
+    flows = [c for c in FLOW_COLS if c in wide.columns]
+    interim = itr[itr["fq"].isin([1, 2, 3])].groupby(["cnpj", "fy"])[flows].agg(["sum", "count"])
+    interim = interim.reindex(pd.MultiIndex.from_frame(dfp[["cnpj", "fy"]]))
+    for col in flows:
+        complete = interim[(col, "count")].to_numpy() == 3
+        dfp[col] = (dfp[col] - interim[(col, "sum")].to_numpy()).where(complete)
 
-    # the DFP row becomes Q4
-    dfp["year"] = dfp["reference_date"].dt.year
-    itr["year"] = itr["reference_date"].dt.year
-    itr_sums = itr.groupby(["cnpj", "year"])[
-        [c for c in FLOW_COLS if c in itr.columns]
-    ].agg(["sum", "count"])
-    for col in FLOW_COLS:
-        if col not in dfp.columns or (col, "sum") not in itr_sums.columns:
-            continue
-        key = pd.MultiIndex.from_arrays([dfp["cnpj"], dfp["year"]])
-        sums = itr_sums[(col, "sum")].reindex(key).to_numpy()
-        counts = itr_sums[(col, "count")].reindex(key).to_numpy()
-        q4 = dfp[col].to_numpy() - sums
-        dfp[col] = pd.Series(q4, index=dfp.index).where(counts == 3)
+    quarters = pd.concat([itr, dfp], ignore_index=True)
+    # depr_amort is cumulative within the fiscal year: subtract the previous quarter's, NaN if missing
+    if "depr_amort" in quarters.columns:
+        key = ["cnpj", "fy", "fq"]
+        cum = quarters.dropna(subset=["depr_amort"]).drop_duplicates(key, keep="last")[[*key, "depr_amort"]]
+        previous = quarters[key].merge(cum.assign(fq=cum["fq"] + 1), on=key, how="left")["depr_amort"]
+        current = quarters[key].merge(cum, on=key, how="left")["depr_amort"]
+        quarters["depr_amort"] = current - previous.where(quarters["fq"] != 1, 0.0)
 
-    # depr_amort is cumulative: diff it within each year, on a full Q1-Q4 grid so a missing
-    # quarter gives NaN instead of a diff across the gap.
-    if "depr_amort" in itr.columns or "depr_amort" in dfp.columns:
-        da = pd.concat([
-            itr[["cnpj", "reference_date", "depr_amort"]] if "depr_amort" in itr.columns
-            else itr[["cnpj", "reference_date"]].assign(depr_amort=float("nan")),
-            dfp[["cnpj", "reference_date", "depr_amort"]] if "depr_amort" in dfp.columns
-            else dfp[["cnpj", "reference_date"]].assign(depr_amort=float("nan")),
-        ], ignore_index=True).dropna(subset=["depr_amort"])
-        da["year"] = da["reference_date"].dt.year
-        da["q"] = da["reference_date"].dt.quarter
-        da = da.drop_duplicates(["cnpj", "year", "q"], keep="last")
-        pairs = da[["cnpj", "year"]].drop_duplicates()
-        full_idx = pd.MultiIndex.from_frame(
-            pairs.merge(pd.DataFrame({"q": [1, 2, 3, 4]}), how="cross"))
-        cum = (da.set_index(["cnpj", "year", "q"])["depr_amort"]
-                 .reindex(full_idx).sort_index())
-        single = cum.groupby(level=["cnpj", "year"]).diff()
-        single.loc[single.index.get_level_values("q") == 1] = \
-            cum.loc[cum.index.get_level_values("q") == 1]
-        single = single.reset_index().rename(columns={"depr_amort": "depr_amort_single"})
-        single["reference_date"] = pd.PeriodIndex(
-            single["year"].astype(str) + "Q" + single["q"].astype(str), freq="Q"
-        ).to_timestamp("Q")
-        merge_key = single.set_index(["cnpj", "reference_date"])["depr_amort_single"]
-        for frame in (itr, dfp):
-            if "depr_amort" not in frame.columns:
-                frame["depr_amort"] = float("nan")
-            frame["depr_amort"] = frame.set_index(["cnpj", "reference_date"]).index.map(merge_key).to_numpy()
-
-    out = (pd.concat([itr, dfp], ignore_index=True)
-             .drop(columns=["report_type", "year"])
-             .sort_values(["cnpj", "reference_date"])
-             # a quarter in both (rare restatement overlap): keep ITR
-             .drop_duplicates(["cnpj", "reference_date"], keep="first")
-             .reset_index(drop=True))
-    return out
+    return (quarters.drop(columns=["report_type", "fy", "fq"])
+                    # a quarter in both (rare restatement overlap): keep ITR
+                    .sort_values(["cnpj", "reference_date"], kind="stable")
+                    .drop_duplicates(["cnpj", "reference_date"], keep="first")
+                    .reset_index(drop=True))

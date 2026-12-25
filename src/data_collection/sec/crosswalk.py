@@ -2,7 +2,7 @@
 
 It lists current companies only: SEC clears the ticker once a company stops filing, so dead
 companies can't be resolved and coverage computed from this is a lower bound. Recovery ideas
-(XBRL TradingSymbol, cover pages, former names): docs/US_EQUITIES_EXPANSION_PLAN.md §4.3.
+(XBRL TradingSymbol, cover pages, former names): docs/archive/US_EQUITIES_EXPANSION_PLAN.md §4.3.
 """
 
 import json
@@ -11,6 +11,7 @@ import logging
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from . import http
 
 log = logging.getLogger("sec")
@@ -42,8 +43,7 @@ def build_crosswalk_tier1() -> pd.DataFrame:
     df["tier"] = 1
     for ticker, cik in CIK_OVERRIDES.items():
         df.loc[df["ticker"] == ticker, "cik"] = cik
-    config.US_SEC_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(CROSSWALK_PATH, index=False)
+    write_parquet(df, CROSSWALK_PATH)
     return df
 
 

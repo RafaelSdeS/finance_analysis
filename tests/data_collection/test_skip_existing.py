@@ -6,20 +6,13 @@ API call entirely when the ticker's parquet is already on disk AND COMPLETE
 (see CLAUDE.md: BolsAI backfill is one-time; --mode update handles freshness),
 and conversely that an on-disk file MISSING a required column is re-collected
 rather than skipped forever (storage.is_complete).
-
-Usage:
-    python tests/data_collection/test_skip_existing.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config, validate
 from src.data_collection.br import collectors
@@ -167,7 +160,3 @@ def test_is_complete(tmp_path):
     assert not is_complete(path, required)
     path.write_bytes(b"not a parquet file")
     assert not is_complete(path, required)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

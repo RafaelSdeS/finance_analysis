@@ -1,5 +1,8 @@
 # US Equities Expansion — Full Plan
 
+> **Archived 2026-12-25:** the collector is built; `US_COLLECTOR_ARCHITECTURE.md` describes it. What is still open moved to `docs/NEXT_STEPS.md`; the unticked boxes below
+> are the original text and are not maintained.
+
 **Superseded in part (2026-08-01):** this doc's Phase 7 framing — "Item 6 chaining is the
 ceiling for 2001–2006, annual only" — turned out to be a scoping choice, not a hard SEC
 limit. The quarterly backfill (`sec/fds.py`, `sec/tenq.py`) extends true quarterly resolution back to 1995

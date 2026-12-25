@@ -10,7 +10,7 @@ from time import sleep
 import pandas as pd
 
 from .. import checkpoint, client, config, validate
-from ..storage import _chunk_dates, _merge_save, is_complete
+from ..storage import _chunk_dates, _merge_save, is_complete, write_parquet
 from ..ratios import FUND_FULL_COLS
 
 log = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ def collect_prices(tickers: list[str], mode: str):
                     checkpoint.clear_skip("prices", mode, cp, skip, ticker)
                     log.info("prices %s: %d total rows", ticker, len(saved))
             except Exception as e:
-                log.warning("prices %s: skipping after error: %s", ticker, e)
+                log.error("prices %s: skipping after error: %s", ticker, e)
                 _mark_skip(ticker)
             finally:
                 sleep(config.RATE_LIMIT_SLEEP)
@@ -161,7 +161,7 @@ def collect_fundamentals(tickers: list[str], mode: str):
                     checkpoint.clear_skip("fundamentals", mode, cp, skip, ticker)
                     log.info("fundamentals %s: %d quarters", ticker, len(saved))
             except Exception as e:
-                log.warning("fundamentals %s: skipping after error: %s", ticker, e)
+                log.error("fundamentals %s: skipping after error: %s", ticker, e)
                 _mark_skip(ticker)
             finally:
                 sleep(config.RATE_LIMIT_SLEEP)
@@ -254,8 +254,7 @@ def collect_company_info(tickers: list[str], mode: str):
         if not vr.passed:
             log.error("company_info validation FAILED: %s", vr.errors)
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        df_new.to_parquet(path, index=False)
+        write_parquet(df_new, path)
         log.info("company_info: %d total companies", len(df_new))
     finally:
         c.close()
@@ -295,7 +294,7 @@ def collect_dividends(tickers: list[str], mode: str):
                 if saved is not None:
                     log.info("dividends %s: %d payments", ticker, len(saved))
             except Exception as e:
-                log.warning("dividends %s: skipping after error: %s", ticker, e)
+                log.error("dividends %s: skipping after error: %s", ticker, e)
             finally:
                 sleep(config.RATE_LIMIT_SLEEP)
     finally:

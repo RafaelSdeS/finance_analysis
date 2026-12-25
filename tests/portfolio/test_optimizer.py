@@ -9,22 +9,15 @@ the KKT/subgradient condition at w=w_prev is:
     |alpha - lam*Sigma_11*w_prev| <= c1  =>  no trade
 Outside that band it moves to w* = (alpha -/+ c1) / (lam*Sigma_11).
 
-Fast group (synthetic only, cvxpy is deterministic here). Run:
-    python tests/portfolio/test_optimizer.py
+Fast group (synthetic only, cvxpy is deterministic here).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio.optimizer import solve  # noqa: E402
-from src.portfolio.risk import add_cash_row_col  # noqa: E402
+from src.portfolio.optimizer import solve
+from src.portfolio.risk import add_cash_row_col
 
 LAM = 1.0
 SIGMA_11 = 0.04
@@ -88,7 +81,3 @@ def test_optimizer():
 
     sums_to_one_ok = np.isclose(w.sum(), 1.0, atol=1e-6)
     assert sums_to_one_ok, "weights still sum to 1 with a forced exit in the mix"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

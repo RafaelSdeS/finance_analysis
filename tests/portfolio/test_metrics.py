@@ -4,20 +4,14 @@ against an independently-obvious hand computation, plus qualitative
 sanity checks for the deflated Sharpe ratio (monotonic in n_trials, bounded
 in [0, 1], distinguishes noise from a clear positive edge).
 
-Fast group (synthetic only). Run: python tests/portfolio/test_metrics.py
+Fast group (synthetic only).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio.metrics import (  # noqa: E402
+from src.portfolio.metrics import (
     CRISIS_WINDOWS, annualized_return, deflated_sharpe_ratio, max_drawdown,
     newey_west_tstat, regime_slice, sharpe_ratio, turnover_stats,
 )
@@ -140,7 +134,3 @@ def test_metrics():
     expected_gfc_days = returns3[(returns3.index >= start) & (returns3.index <= end)].shape[0]
     ok = slices["gfc_2008"]["n_days"] == expected_gfc_days
     assert ok, "gfc_2008 crisis window picks the right date range"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

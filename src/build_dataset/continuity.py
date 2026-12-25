@@ -4,6 +4,7 @@ import json
 
 import pandas as pd
 
+from .console import banner
 from .paths import CONTINUITY_PATH
 
 # The two legs are often adjusted for dividends from different anchors, so splicing at the
@@ -26,10 +27,7 @@ def apply_ticker_continuity(prices, fundamentals, path=CONTINUITY_PATH):
     """
     events = sorted(json.loads(path.read_text())["events"], key=lambda e: e["date"])
 
-    print()
-    print("=" * 80)
-    print("TICKER CONTINUITY (renames / mergers)")
-    print("=" * 80)
+    banner("TICKER CONTINUITY (renames / mergers)")
 
     prices = prices.copy()
     fundamentals = fundamentals.copy()

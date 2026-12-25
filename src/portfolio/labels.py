@@ -5,23 +5,25 @@ label_t = (adj_close_{t+H} / adj_close_t - 1) - (CDI compounded over the same H 
 The last H rows per ticker have no forward window and stay NaN. That NaN is the leakage boundary
 and must never be filled. `cdi` is in %/trading day.
 
-ponytail: H counts the ticker's own rows, so a halted ticker's window spans more calendar time.
+H counts the ticker's own rows, so pass its whole history: with rows missing, the window silently
+stretches over the gap. A halted ticker's window does span more calendar time, which is why the
+label comes with the date it became known, `label_close`, for the purge in alpha.py.
 
 terminal_events (build_dataset.terminal_events.load_terminal_events()): a ticker that dies inside
 the panel gets its realized payoff on those last rows, with CDI compounded only up to its last
-date. Tickers without a resolved event keep the NaN.
+date. That label is known once the ticker stopped and the registry recorded why, whichever is
+later. Tickers without a resolved event keep the NaN.
 """
 
 import numpy as np
 import pandas as pd
 
 HORIZON_12M_TD = 252
-HORIZON_6M_TD = 126
 
 
 def forward_excess_return(df: pd.DataFrame, horizon_td: int = HORIZON_12M_TD,
-                           terminal_events: pd.DataFrame | None = None) -> pd.Series:
-    """Series aligned to df.index. `df` needs ticker, trade_date, adj_close, cdi and
+                           terminal_events: pd.DataFrame | None = None) -> pd.DataFrame:
+    """`label` and `label_close`, aligned to df.index. `df` needs ticker, trade_date, adj_close, cdi and
     adj_close_precision_degraded. terminal_events: see the module docstring."""
     working = df[["ticker", "trade_date", "adj_close", "cdi", "adj_close_precision_degraded"]]
     working = working.sort_values(["ticker", "trade_date"])
@@ -38,9 +40,11 @@ def forward_excess_return(df: pd.DataFrame, horizon_td: int = HORIZON_12M_TD,
     fwd_cdi = np.exp(fwd_cum_log_cdi - cum_log_cdi) - 1
 
     label = (fwd_ret - fwd_cdi).where(working["adj_close_precision_degraded"] != 1)
+    label_close = g["trade_date"].shift(-horizon_td)
 
     if terminal_events is not None and len(terminal_events):
-        payoff = working["ticker"].map(terminal_events.set_index("ticker")["terminal_payoff"])
+        events = terminal_events.set_index("ticker")
+        payoff = working["ticker"].map(events["terminal_payoff"])
         # Only the rows within horizon_td of the ticker's last one. A NaN in mid-history has
         # another cause and must not get the final payoff.
         pos_from_end = g["trade_date"].transform("size") - 1 - g.cumcount()
@@ -54,5 +58,7 @@ def forward_excess_return(df: pd.DataFrame, horizon_td: int = HORIZON_12M_TD,
         term_label = term_fwd_ret - term_fwd_cdi
 
         label = label.where(~needs_fill, term_label)
+        last_trade, delisted = g["trade_date"].transform("max"), working["ticker"].map(events["delist_date"])
+        label_close = label_close.where(~needs_fill, last_trade.where(~(delisted > last_trade), delisted))
 
-    return label.reindex(df.index)
+    return pd.DataFrame({"label": label, "label_close": label_close.where(label.notna())}).reindex(df.index)

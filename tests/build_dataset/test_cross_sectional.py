@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
 """
 Sector/market-relative features. Mirrors src/build_dataset/cross_sectional.py.
-
-Run from project root: python tests/build_dataset/test_cross_sectional.py
-or: pytest tests/build_dataset/test_cross_sectional.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset import cross_sectional as cs  # noqa: E402
+from src.build_dataset import cross_sectional as cs
 from src.build_dataset.cross_sectional import compute_cross_sectional_features
 
 
@@ -297,7 +289,3 @@ def test_beta_nan_before_min_periods_then_no_lookahead() -> None:
         a_trunc["beta_1y"], a_full.loc[: len(a_trunc) - 1, "beta_1y"],
         check_names=False, obj="beta_1y differs between full and truncated date ranges",
     )
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

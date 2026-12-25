@@ -14,17 +14,12 @@ Self-check for sec/universe.py's pure parsing/aggregation logic (no network):
     live (2026-07-28): a running collection job's own 2026Q3 cache held 414
     rows mid-quarter vs ~6,500 for a closed quarter. Fixed with a grace
     window that re-fetches a quarter shortly after it closes too.
-
-Usage: python tests/data_collection/test_sec_universe.py
 """
 
-import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -137,11 +132,3 @@ def test_fetch_quarter_trusts_cache_once_grace_window_passes():
     assert fake_get.call_count == 0, "a long-closed quarter must be read from cache, not re-fetched"
     assert len(df) == 3
     print("OK: fetch_quarter trusts the cache once a quarter is well past its grace window")
-
-
-if __name__ == "__main__":
-    test_parse_master_idx()
-    test_parse_master_idx_empty_input()
-    test_compute_coverage()
-    test_fetch_quarter_refetches_within_grace_window()
-    test_fetch_quarter_trusts_cache_once_grace_window_passes()

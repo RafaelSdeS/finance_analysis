@@ -11,16 +11,9 @@ Both cases patch config.MAX_RETRIES locally on purpose: this tests the retry
 LOOP's behaviour at any setting, independent of the shipped default (raised
 1 -> 3 on 2026-08-15, since at 1 the backoff branch was unreachable and a
 single transient BolsAI error permanently skip-listed a real ticker).
-
-Usage:
-    python tests/data_collection/test_client_fail_fast.py
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import client, config
 
@@ -67,8 +60,3 @@ def test_sleeps_and_retries_when_another_attempt_remains():
     assert fake.calls == 2, f"expected 2 attempts, got {fake.calls}"
     mock_sleep.assert_called_once()
     print("OK: MAX_RETRIES=2 still sleeps once between the two attempts")
-
-
-if __name__ == "__main__":
-    test_no_sleep_when_out_of_retries()
-    test_sleeps_and_retries_when_another_attempt_remains()

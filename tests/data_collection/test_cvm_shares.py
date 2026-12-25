@@ -1,5 +1,4 @@
 import pandas as pd
-import pytest
 
 from src.data_collection import config
 from src.data_collection.cvm import http, shares
@@ -17,7 +16,3 @@ def test_first_filed_count_wins_for_a_restated_date(tmp_path, monkeypatch):
                       "shares": count}).to_parquet(tmp_path / f"fre_{year}.parquet")
     df = shares.collect_shares()
     assert len(df) == 500 and (df["shares"] == 100).all()
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

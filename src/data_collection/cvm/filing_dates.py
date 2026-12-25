@@ -5,129 +5,74 @@ Stage 2 shows fundamentals only from this date. The statutory deadline isn't eno
 filing takes 44 days, but ~9% of companies are late, some by over a year.
 
 Output: data/raw/br/filing_dates/filing_dates.parquet, with cnpj (digits only), cvm_code,
-reference_date, received_date, report_type. Only missing years and the current one are downloaded:
+reference_date, received_date, report_type. Only the years that may still change are downloaded again:
     python -m src.data_collection.br.pipeline --mode update --steps filing_dates
 """
 
+import logging
 from datetime import date
 
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from . import http
+
+log = logging.getLogger("cvm")
 
 OUTPUT_PATH = config.BR_RAW_DIR / "filing_dates/filing_dates.parquet"
 
 
 def _fetch_year(report_type: str, year: int) -> pd.DataFrame | None:
-    """One year's ITR/DFP register -> (cnpj, cvm_code, reference_date, received_date)."""
-    zf = http.fetch_zip(report_type.upper(), year)
-    if zf is None:
+    """One year's ITR/DFP register -> (cnpj, cvm_code, reference_date, received_date, report_type).
+    None when the year isn't published or its register is empty."""
+    zf = http.fetch_zip(report_type, year)
+    rows = [] if zf is None else http.read_csv(zf, f"{report_type.lower()}_cia_aberta_{year}.csv")
+    if not rows:
         return None
-    try:
-        register_name = f"{report_type.lower()}_cia_aberta_{year}.csv"
-        rows = http.read_csv(zf, register_name)
-        if not rows:
-            print(f"  {report_type} {year}: empty/missing register")
-            return None
 
-        df = pd.DataFrame({
-            "cnpj": [r.get("CNPJ_CIA", "") for r in rows],
-            "cvm_code": [r.get("CD_CVM", "") for r in rows],
-            "reference_date": [r.get("DT_REFER", "") for r in rows],
-            "received_date": [r.get("DT_RECEB", "") for r in rows],
-        })
-        df["cnpj"] = df["cnpj"].str.replace(r"\D", "", regex=True)
-        df["reference_date"] = pd.to_datetime(df["reference_date"], errors="coerce")
-        df["received_date"] = pd.to_datetime(df["received_date"], errors="coerce")
-        df = df.dropna(subset=["cnpj", "reference_date", "received_date"])
-
-        if df.empty:
-            print(f"  {report_type} {year}: no valid rows after parsing")
-            return None
-
-        # First public availability: earliest receipt across filing versions
-        # (later versions are restatements — the market saw the numbers at v1)
-        df = (
-            df.groupby(["cnpj", "cvm_code", "reference_date"], as_index=False)["received_date"]
-            .min()
-        )
-        df["report_type"] = report_type.upper()
-        return df
-    except Exception as e:
-        print(f"  {report_type} {year}: unexpected error: {e}")
+    df = pd.DataFrame({
+        "cnpj": [http.digits(r.get("CNPJ_CIA")) for r in rows],
+        "cvm_code": [r.get("CD_CVM", "") for r in rows],
+        "reference_date": pd.to_datetime([r.get("DT_REFER", "") for r in rows], errors="coerce"),
+        "received_date": pd.to_datetime([r.get("DT_RECEB", "") for r in rows], errors="coerce"),
+    }).dropna(subset=["reference_date", "received_date"])
+    corrupted = df["received_date"] < df["reference_date"]
+    if corrupted.any():
+        log.warning("%s %d: dropping %d rows received before the quarter ended", report_type, year, corrupted.sum())
+        df = df[~corrupted]
+    if df.empty:
         return None
+
+    # First public availability: the earliest receipt across versions. Later ones are
+    # restatements; the market saw the numbers at the first.
+    df = df.groupby(["cnpj", "cvm_code", "reference_date"], as_index=False)["received_date"].min()
+    df["report_type"] = report_type
+    return df
 
 
 def collect_filing_dates() -> pd.DataFrame:
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    current_year = date.today().year
+    result = pd.read_parquet(OUTPUT_PATH) if OUTPUT_PATH.exists() else pd.DataFrame({
+        "cnpj": pd.Series(dtype=str), "cvm_code": pd.Series(dtype=str),
+        "reference_date": pd.Series(dtype="datetime64[ns]"),
+        "received_date": pd.Series(dtype="datetime64[ns]"), "report_type": pd.Series(dtype=str)})
+    covered = set(zip(result["report_type"], result["reference_date"].dt.year))
 
-    existing = pd.read_parquet(OUTPUT_PATH) if OUTPUT_PATH.exists() else None
-    covered: set[tuple[str, int]] = set()
-    if existing is not None:
-        covered = {
-            (t, y)
-            for t, y in zip(existing["report_type"], existing["reference_date"].dt.year)
-        }
-
-    # starts from `existing`, so a run with nothing new still has a result to summarize
-    result = existing if existing is not None else pd.DataFrame(
-        columns=["cnpj", "cvm_code", "reference_date", "received_date", "report_type"])
-    total_collected = 0
-    total_companies = set(result["cnpj"].unique()) if len(result) else set()
-
-    for report_type in ("itr", "dfp"):
-        for year in range(http.START_YEAR, current_year + 1):
-            key = (report_type.upper(), year)
-            # current year is always refreshed — new filings arrive all quarter
-            if key in covered and year < current_year:
-                print(f"  {report_type} {year}: already collected, skipping")
+    for report_type in ("ITR", "DFP"):
+        for year in range(http.START_YEAR, date.today().year + 1):
+            if (report_type, year) in covered and not http.may_still_change(year):
                 continue
             df = _fetch_year(report_type, year)
             if df is None:
                 continue
-            print(f"  {report_type} {year}: {len(df)} filings, saving immediately...")
+            replaced = (result["report_type"] == report_type) & (result["reference_date"].dt.year == year)
+            result = (pd.concat([result[~replaced], df], ignore_index=True)
+                        .drop_duplicates(["cnpj", "reference_date", "report_type"], keep="last")
+                        .sort_values(["cnpj", "reference_date"])
+                        .reset_index(drop=True))
+            write_parquet(result, OUTPUT_PATH)  # after every year, so an interruption loses nothing
+            log.info("%s %d: %d filings", report_type, year, len(df))
 
-            # Remove any existing rows for this (type, year) before appending
-            if existing is not None:
-                existing = existing[~(
-                    (existing["report_type"] == key[0])
-                    & (existing["reference_date"].dt.year == year)
-                )]
-
-            # Append to existing, deduplicate, and save immediately
-            if existing is not None:
-                result = pd.concat([existing, df], ignore_index=True)
-            else:
-                result = df.copy()
-
-            result = (
-                result.drop_duplicates(
-                    subset=["cnpj", "reference_date", "report_type"], keep="last"
-                )
-                .sort_values(["cnpj", "reference_date"])
-                .reset_index(drop=True)
-            )
-
-            # Sanity gate: drop corrupted rows
-            bad = result["received_date"] < result["reference_date"]
-            if bad.any():
-                print(f"    WARNING: dropping {bad.sum()} corrupted rows "
-                      f"(received before quarter-end)")
-                result = result[~bad]
-
-            result.to_parquet(OUTPUT_PATH, index=False)
-            existing = result
-            total_collected += len(df)
-            total_companies.update(result["cnpj"].unique())
-            print(f"    ✓ {len(result)} unique filings so far, "
-                  f"{len(total_companies)} companies")
-
-    if result.empty:
-        print(f"\nNo filings collected (nothing published or fetched yet) -- {OUTPUT_PATH}")
-    else:
-        print(f"\nFinal: {len(result)} filings ({len(total_companies)} companies, "
-              f"{result['reference_date'].min().date()} → {result['reference_date'].max().date()}) "
-              f"saved to {OUTPUT_PATH}")
+    log.info("filing_dates: %d filings, %d companies, %s to %s -> %s", len(result), result["cnpj"].nunique(),
+             result["reference_date"].min(), result["reference_date"].max(), OUTPUT_PATH)
     return result

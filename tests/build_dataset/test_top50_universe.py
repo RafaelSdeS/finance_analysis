@@ -9,25 +9,14 @@ Synthetic 4-ticker panel (monthly rebalance, 5-day trailing window):
   E - near-zero volume, huge spike in month 3 -> must NOT qualify before the
                                                  spike is inside its trailing
                                                  window (no-lookahead check)
-
-Run from project root:
-    python tests/build_dataset/test_top50_universe.py
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
-
-from src.build_dataset.build_top50_universe import (  # noqa: E402
+from src.build_dataset.build_top50_universe import (
     build_top50_membership,
     filter_to_top50_universe,
-    zero_fill_missing_fundamentals,
 )
 
 
@@ -116,31 +105,3 @@ def test_top50_universe():
     assert ok, (
         "E's rows locked to exactly its qualifying (post-spike) period"
         f" -- expected {expected_e}, got {got_e}")
-
-    # --- zero_fill_missing_fundamentals: no NaN left on has_fundamentals==0
-    # rows, including the sibling columns (sector z-scores, f_score flags,
-    # trend cols) that the original list missed ---
-    zf = pd.DataFrame({
-        "has_fundamentals": [0, 1],
-        "roe": [None, 0.15],
-        "market_cap": [None, 1_000_000.0],
-        "pl_zscore_sector": [None, 0.5],
-        "f_score": [None, 3],
-        "roe_trend_4q": [None, 0.02],
-    })
-    zf = zero_fill_missing_fundamentals(zf)
-
-    checked_cols = ["roe", "market_cap", "pl_zscore_sector", "f_score", "roe_trend_4q"]
-    ok = all(zf.loc[0, c] == 0 for c in checked_cols)
-    assert ok, (
-        "zero_fill_missing_fundamentals: sibling columns filled on has_fundamentals==0"
-        f" -- row 0: {zf.loc[0, checked_cols].to_dict()}")
-
-    ok = all(zf.loc[1, c] == v for c, v in
-             [("roe", 0.15), ("market_cap", 1_000_000.0), ("pl_zscore_sector", 0.5),
-              ("f_score", 3), ("roe_trend_4q", 0.02)])
-    assert ok, "zero_fill_missing_fundamentals: has_fundamentals==1 row left untouched"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

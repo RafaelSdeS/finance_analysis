@@ -23,13 +23,13 @@ BACKOFF_BASE = 2  # seconds; doubles each retry (2s, 4s, ...)
 _last_request = 0.0
 _lock = threading.Lock()  # shared by all threads, or together they would exceed the cap
 
-# On-disk cache for /Archives/ documents only. A filed document never changes, and full rebuilds
-# read the same ones again. companyfacts gets restatements, so it is never cached.
+# On-disk cache for filed documents only: they never change, and full rebuilds read the same ones
+# again. companyfacts gets restatements and the quarterly index grows, so neither is cached here.
 ARCHIVE_CACHE_DIR = config.US_SEC_DIR / "archive_cache"
 
 
 def _is_archive_url(url: str) -> bool:
-    return url.startswith("https://www.sec.gov/Archives/")
+    return url.startswith("https://www.sec.gov/Archives/edgar/data/")
 
 
 def _cache_path(url: str) -> Path:
@@ -55,10 +55,10 @@ def _throttle():
 
 def get(url: str) -> requests.Response | None:
     """One throttled GET with retries on connection errors and bad statuses. None on 404, which is
-    expected for missing quarters and CIKs, or once retries run out.
+    expected for missing quarters and CIKs. Raises once retries run out, so that an outage never
+    reads as "this filing doesn't exist".
 
-    Successful /Archives/ responses are cached and skip the throttle. A None is never cached: it
-    may come from a temporary failure.
+    Filed documents are cached and skip the throttle. A 404 is never cached.
     """
     cacheable = _is_archive_url(url)
     if cacheable:
@@ -81,9 +81,7 @@ def get(url: str) -> requests.Response | None:
             return resp
         except requests.RequestException as e:
             if attempt == RETRIES:
-                log.warning("%s: network error after %d attempts: %s", url, RETRIES + 1, e)
-                return None
+                raise RuntimeError(f"{url}: failed after {RETRIES + 1} attempts: {e}") from e
             log.warning("%s: %s — retrying (%d/%d)", url, type(e).__name__, attempt + 1, RETRIES)
             # Back off, or every attempt burns within a fraction of a second.
             time.sleep(BACKOFF_BASE * 2 ** attempt)
-    return None

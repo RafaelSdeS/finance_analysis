@@ -33,16 +33,11 @@ log = logging.getLogger(__name__)
 _MAX_PLAUSIBLE_PRICE = 10_000_000.0
 
 
-def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = None,
-                             changes_out: dict | None = None) -> pd.DataFrame | None:
-    """One ticker's yfinance OHLCV from fetch_start to now, in the on-disk raw-prices schema,
-    with split boundaries and inconsistent OHLC repaired. None if yfinance has no usable rows.
-
-    `suffix` overrides config.YF_SUFFIX ("" for US tickers).
-
-    `changes_out`: a dict to fill with this response's corporate actions. "dividends" gets the
-    dividend rows, if any; "split" is set to True when there is a split.
-    """
+def _fetch_and_shape_prices(ticker: str, fetch_start: str,
+                             suffix: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """(prices, dividends) of one ticker from fetch_start to now, both from the same response and in
+    their on-disk schemas, with split boundaries and inconsistent OHLC repaired. None if yfinance
+    has no usable rows. `suffix` overrides config.YF_SUFFIX ("" for US tickers)."""
     t = yf.Ticker(_yf_symbol(ticker, suffix))
     raw = _retry(lambda: t.history(start=fetch_start, auto_adjust=False, actions=True), f"prices/{ticker}",
                  retry_on_empty=True)
@@ -64,10 +59,7 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
         return None
     adj_close = raw["Adj Close"].mask(raw["Adj Close"] <= 0)
 
-    if changes_out is not None:
-        divs = _extract_dividends(ticker, raw)
-        if len(divs):
-            changes_out.setdefault("dividends", []).append(divs)
+    dividends = _extract_dividends(ticker, raw)
 
     # yfinance prices AND volume are already split-adjusted; undo both before each split date to
     # match BolsAI's unadjusted convention. Undoing only the price would leave traded_amount off
@@ -76,8 +68,6 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
     splits = raw["Stock Splits"]
     affected = splits[splits > 0]
     if len(affected):
-        if changes_out is not None:
-            changes_out["split"] = True
         log.warning("prices %s: split(s) in fetch window %s — reverse-adjusting "
                    "pre-split rows to BolsAI's unadjusted convention",
                    ticker, affected.to_dict())
@@ -106,7 +96,7 @@ def _fetch_and_shape_prices(ticker: str, fetch_start: str, suffix: str | None = 
         "num_trades": np.nan,  # no equivalent; NaN (not None) keeps the column float64
     })
 
-    return _drop_incomplete_today(out)
+    return _drop_incomplete_today(out), dividends
 
 
 def _drop_incomplete_today(df: pd.DataFrame) -> pd.DataFrame:
@@ -141,10 +131,52 @@ def _stopped_trading(path) -> bool:
     return pd.Timestamp.now() - last > pd.Timedelta(days=STOPPED_TRADING_DAYS)
 
 
+def _basis_changed(path, tail: pd.DataFrame) -> bool:
+    """Whether a dividend or split left the stored adj_close stale. Yahoo rewrites every earlier
+    adj_close at each one, so the days both stored and in `tail` disagree. No common day counts as
+    changed. An event older than the overlap goes unnoticed: only a full refresh repairs that."""
+    stored = pd.read_parquet(path, columns=["trade_date", "adj_close"])
+    both = stored.merge(tail[["trade_date", "adj_close"]], on="trade_date", suffixes=("", "_new")).dropna()
+    return both.empty or not np.allclose(both["adj_close"], both["adj_close_new"], rtol=1e-5, atol=0)
+
+
+def _refresh_ticker(ticker: str, path, cp: dict, floor: str | None, suffix: str | None,
+                     tail_only: bool, dividend_dir) -> pd.DataFrame | None:
+    """Fetch and save one ticker. Returns its stored history, or None when Yahoo has nothing for it.
+    Raises when the fetched rows fail validation."""
+    def start(tail: bool) -> tuple[str, pd.Timestamp | None]:
+        first = _prices_fetch_start(cp, ticker, path, floor, tail_only=tail)
+        # start at the junction date itself, the anchor for the reconciliation
+        junction = _bolsai_junction_date(path, first)
+        return (first if junction is None else str(junction.date())), junction
+
+    fetch_start, junction = start(tail_only)
+    fetched = _fetch_and_shape_prices(ticker, fetch_start, suffix)
+    full_start = start(False)[0]
+    if fetched is not None and fetch_start != full_start and _basis_changed(path, fetched[0]):
+        log.info("prices %s: dividend or split since the last run, refetching in full", ticker)
+        fetched = _fetch_and_shape_prices(ticker, full_start, suffix)
+    if fetched is None:
+        return None
+
+    prices, dividends = fetched
+    if dividend_dir is not None and len(dividends):
+        _merge_save(dividends, dividend_dir / f"{ticker}.parquet", "ex_date",
+                    validate.validate_dividends, f"dividends/{ticker}")
+    prices = _reconcile_yfinance_junction(ticker, path, prices, junction)
+    if prices.empty:
+        log.info("prices %s: no new rows past the reconciled junction", ticker)
+        return pd.read_parquet(path, columns=["trade_date"])
+    saved = _merge_save(prices, path, "trade_date", validate.validate_prices, f"prices/{ticker}")
+    if saved is None:
+        raise ValueError("fetched rows failed validation")
+    log.info("prices %s: %d total rows", ticker, len(saved))
+    return saved
+
+
 def collect_prices_yf(tickers: list[str], mode: str, price_dir=None, suffix: str | None = None,
                        floor: str | None = None, skip_existing: bool = False, workers: int = 1,
-                       full_refetch: set[str] | None = None,
-                       dividend_dir=None, collect_dividends: bool = False) -> set[str] | None:
+                       tail_only: bool = False, dividend_dir=None) -> None:
     """Fetch, validate and save prices for each ticker, with checkpoints.
 
     `price_dir`/`suffix`/`floor` default to BR. For US pass config.US_PRICES_DIR, "" and an
@@ -158,91 +190,56 @@ def collect_prices_yf(tickers: list[str], mode: str, price_dir=None, suffix: str
     own YF_RATE_LIMIT_SLEEP pace and its own failure streak: across threads, scattered bad
     tickers would look like one long streak.
 
-    `full_refetch`: None refetches everyone in full. A set refetches only those tickers in full
-    and the rest tail-only, which is safe for tickers without a new dividend or split. Tail-only
-    tickers already current are skipped with no request.
+    `tail_only`: fetch only what is new, and the whole span just for tickers with a dividend or
+    split since the last run. Tickers already current are skipped with no request.
 
-    `collect_dividends`: also save dividends from the same response (to `dividend_dir`) and
-    return the set of tickers with a new dividend or split; otherwise returns None. refresh.py
-    calls this twice: tail-only to detect changes, then with full_refetch=<that set>. It writes
+    `dividend_dir`: also save the dividends of the same response there. None = don't. It writes
     only the dividends file, not collect_dividends_yf's checkpoint, so a later standalone run
     walks a never-payer's history once more.
     """
     price_dir = price_dir or config.PRICES_DIR
-    dividend_dir = dividend_dir or config.DIVIDENDS_DIR
     cp = checkpoint.load("yf_prices", mode)
     cp_lock = Lock()
     tl = threading.local()
     last_trading_day = _last_completed_trading_day()
-    changed: set[str] = set()
+
+    def _set_checkpoint(ticker: str, entry: dict) -> None:
+        # The lock covers the update and the save: checkpoint.save() copies the dict, which fails if
+        # another thread inserts a key meanwhile.
+        with cp_lock:
+            cp[ticker] = entry
+            checkpoint.save("yf_prices", mode, cp)
 
     def _one(ticker: str) -> None:
-        if skip_existing and (price_dir / f"{ticker}.parquet").exists():
+        path = price_dir / f"{ticker}.parquet"
+        if skip_existing and path.exists():
             return
-        tail_only = full_refetch is not None and ticker not in full_refetch
-        if tail_only:
-            last_date = cp.get(ticker, {}).get("last_date")
-            if last_date and pd.Timestamp(last_date) >= last_trading_day:
-                log.info("prices %s: checkpoint already covers the last completed "
-                          "trading day, skipping", ticker)
-                return
-        empty_runs = cp.get(ticker, {}).get("empty_runs", 0)
+        entry = cp.get(ticker, {})
+        last_date = entry.get("last_date")
+        if tail_only and last_date and pd.Timestamp(last_date) >= last_trading_day:
+            log.info("prices %s: already covers the last completed trading day, skipping", ticker)
+            return
+        empty_runs = entry.get("empty_runs", 0)
         if empty_runs >= EMPTY_RUNS_SKIP_THRESHOLD and empty_runs % EMPTY_RUNS_REPROBE_INTERVAL != 0:
             log.info("prices %s: skipping (negative cache, %d consecutive empty runs, "
                       "next probe at run %d)", ticker, empty_runs,
                       (empty_runs // EMPTY_RUNS_REPROBE_INTERVAL + 1) * EMPTY_RUNS_REPROBE_INTERVAL)
-            with cp_lock:
-                cp[ticker] = {**cp.get(ticker, {}), "empty_runs": empty_runs + 1}
-                checkpoint.save("yf_prices", mode, cp)
+            _set_checkpoint(ticker, {**entry, "empty_runs": empty_runs + 1})
             return
+
         ok = False
         try:
-            path = price_dir / f"{ticker}.parquet"
-            fetch_start = _prices_fetch_start(cp, ticker, path, floor, tail_only=tail_only)
-            # start at the junction date itself, the anchor for the reconciliation
-            junction_date = _bolsai_junction_date(path, fetch_start)
-            actual_fetch_start = str(junction_date.date()) if junction_date is not None else fetch_start
-
-            changes: dict = {} if collect_dividends else None
-            df = _fetch_and_shape_prices(ticker, actual_fetch_start, suffix, changes_out=changes)
-            if df is None:
+            saved = _refresh_ticker(ticker, path, cp, floor, suffix, tail_only, dividend_dir)
+            if saved is None:
                 log.info("prices %s: no new rows (delisted/renamed/no yfinance coverage?)", ticker)
-                with cp_lock:
-                    cp[ticker] = {**cp.get(ticker, {}), "empty_runs": empty_runs + 1}
-                    checkpoint.save("yf_prices", mode, cp)
+                _set_checkpoint(ticker, {**entry, "empty_runs": empty_runs + 1})
                 if _stopped_trading(path):
                     return  # expected: neither a failure nor proof that Yahoo answers
             else:
-                if collect_dividends:
-                    div_parts = changes.get("dividends", [])
-                    if div_parts:
-                        div_df = pd.concat(div_parts, ignore_index=True)
-                        div_path = dividend_dir / f"{ticker}.parquet"
-                        saved_divs = _merge_save(div_df, div_path, "ex_date",
-                                                  validate.validate_dividends, f"dividends/{ticker}")
-                        if saved_divs is not None:
-                            changed.add(ticker)
-                    if changes.get("split"):
-                        changed.add(ticker)
-
-                df = _reconcile_yfinance_junction(ticker, path, df, junction_date)
-                if df.empty:
-                    log.info("prices %s: no new rows past the reconciled junction", ticker)
-                    ok = True  # a real fetch succeeded, just nothing new -- not a failure signal
-                    if empty_runs:
-                        with cp_lock:
-                            cp[ticker] = {**cp[ticker], "empty_runs": 0}
-                            checkpoint.save("yf_prices", mode, cp)
-                else:
-                    saved = _merge_save(df, path, "trade_date", validate.validate_prices, f"prices/{ticker}")
-                    if saved is not None:
-                        ok = True
-                        with cp_lock:
-                            cp[ticker] = {"last_date": str(saved["trade_date"].max().date()), "rows": len(saved)}
-                            checkpoint.save("yf_prices", mode, cp)
-                        log.info("prices %s: %d total rows", ticker, len(saved))
+                ok = True
+                _set_checkpoint(ticker, {"last_date": str(saved["trade_date"].max().date()), "rows": len(saved)})
         except Exception as e:
-            log.warning("prices %s: skipping after error: %s", ticker, e)
+            log.error("prices %s: skipping after error: %s", ticker, e)
         finally:
             sleep(config.YF_RATE_LIMIT_SLEEP)
 
@@ -259,5 +256,3 @@ def collect_prices_yf(tickers: list[str], mode: str, price_dir=None, suffix: str
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         list(ex.map(_one, tickers))
-
-    return changed if collect_dividends else None

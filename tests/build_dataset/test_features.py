@@ -6,19 +6,11 @@ valuation re-anchoring, and the "advanced" contextual features.
 Validates that feature formulas (RSI, MAs, volatility, drawdown, returns,
 etc.) compute correct values from synthetic price data. Mirrors
 src/build_dataset/features.py.
-
-Run from project root: python tests/build_dataset/test_features.py
-or: pytest tests/build_dataset/test_features.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset.features import (
     compute_price_features,
@@ -818,7 +810,8 @@ def test_trend_4q_uses_real_quarters_not_daily_rows() -> None:
 
 def test_n_quarters_available_counts_real_filings() -> None:
     """n_quarters_available: cumulative count of distinct reference_date (quarterly filings)
-    per ticker, expanding/non-decreasing, 0 before first filing."""
+    per ticker, expanding/non-decreasing, NaN before the first filing. That stretch once held
+    the ticker's FINAL count plus one, i.e. how long the company would go on filing."""
     quarter_ends = pd.to_datetime(
         ["2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31"]
     )
@@ -838,9 +831,14 @@ def test_n_quarters_available_counts_real_filings() -> None:
                 "return_12m": 0.05, "net_margin": 0.1, "roa": 0.05, "selic": 0.1,
                 "cagr_earnings_5y_final": 5.0, "cagr_revenue_5y_final": 3.0,
             })
-    df = pd.DataFrame(rows)
+    before = [{**rows[0], "trade_date": pd.Timestamp("2023-03-01") + pd.Timedelta(days=i),
+               "reference_date": pd.NaT, "fundamentals_available_date": pd.NaT} for i in range(5)]
+    df = pd.DataFrame(before + rows)
 
     result = compute_advanced_features(df)
+    unfiled = result["reference_date"].isna()
+    assert unfiled.sum() == 5 and result.loc[unfiled, "n_quarters_available"].isna().all()
+    result = result[~unfiled]
 
     # Within each quarter block (reference_date), n_quarters_available must be constant
     for i, qe in enumerate(quarter_ends):
@@ -1439,7 +1437,3 @@ def test_amihud_illiquidity() -> None:
     # only for row 1's specific inputs
     expected2 = abs(np.log(108.0 / 110.0)) / 54_200.0
     assert approx(result.iloc[2]["amihud_illiquidity"], expected2, tol=1e-9)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -6,17 +6,12 @@ temp files for the crosswalk and output paths rather than blanket-mocking
 pandas.read_parquet, since collect_company_info now reads from two distinct
 paths (crosswalk input, its own output for resume) that must behave
 independently.
-
-Usage: python tests/data_collection/test_sec_company_info.py
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -108,9 +103,3 @@ def test_resume_skips_already_resolved_tickers_and_checkpoints_progress():
         on_disk_after = pd.read_parquet(out_path)
         assert len(on_disk_after) == 4, "final flush must persist all 4 rows, not just the checkpoint's subset"
     print("OK: resume skips already-resolved tickers, and progress checkpoints to disk mid-run")
-
-
-if __name__ == "__main__":
-    test_collect_company_info_extracts_sic_and_description()
-    test_unresolvable_ticker_and_failed_fetch_are_skipped_not_fatal()
-    test_resume_skips_already_resolved_tickers_and_checkpoints_progress()

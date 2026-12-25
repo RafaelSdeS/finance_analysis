@@ -1,5 +1,8 @@
 # Data Integrity Test Plan
 
+> **Archived 2026-12-25:** the tests it planned exist and run under `pytest`. What is still open moved to `docs/NEXT_STEPS.md`; the unticked boxes below
+> are the original text and are not maintained.
+
 ## Implementation log — 2026-08-16
 
 The six "ready" items (§5b) are implemented, verified against real data, and registered in

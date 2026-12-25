@@ -409,14 +409,14 @@ into one point-in-time `fundamentals_available_date`.
 - `crosswalk.py`'s tier-1 crosswalk (`company_tickers.json`) is **current-listings-only**
   by construction — the same survivor-style trap as CVM's crosswalk. A delisted
   company's identifier drops out of the current roster. Accepted tradeoff as of
-  2026-07-29 (`docs/US_COLLECTOR_FIX_PLAN.md` §4); free delisted-price recovery exists
+  2026-07-29 (`docs/archive/US_COLLECTOR_FIX_PLAN.md` §4); free delisted-price recovery exists
   via Alpha Vantage but is rate-capped at 25 req/day, impractical at this universe's
   scale. `sec/universe.py` separately builds a genuinely survivorship-bias-free roster
   (every CIK that filed a 10-K/10-Q since 1994) purely to *measure* the gap —
   `build_us_dataset.py` records the per-year coverage ratio as the manifest's
   `survivorship_coverage` field.
 - Extensive tier-specific bug log (parsing edge cases per format era):
-  `docs/US_EQUITIES_EXPANSION_PLAN.md`.
+  `docs/archive/US_EQUITIES_EXPANSION_PLAN.md`.
 
 ---
 
@@ -438,7 +438,7 @@ if ever picked back up.
 
 **Known gap:** rate-capped at 25 requests/day — impractical at the ~10,432-ticker full
 US universe scale. Not wired into any collector; `sec/crosswalk.py`'s survivor-only
-scope is the accepted tradeoff instead. (`docs/US_COLLECTOR_FIX_PLAN.md` §4)
+scope is the accepted tradeoff instead. (`docs/archive/US_COLLECTOR_FIX_PLAN.md` §4)
 
 ---
 
@@ -457,7 +457,7 @@ vendor evaluation done. Revisit if scope expands to mixed-asset.
 - Unit-scale and periodicity conventions that some of the above bugs violated:
   `DATA_LAYER_CORRECTNESS_PLAN.md`.
 - Live US collection bug tracker (crosswalk scope, staleness policy, per-tier fixes):
-  `US_COLLECTOR_FIX_PLAN.md`, `US_EQUITIES_EXPANSION_PLAN.md`.
+  `archive/US_COLLECTOR_FIX_PLAN.md`, `archive/US_EQUITIES_EXPANSION_PLAN.md`.
 - Dated point-in-time findings (ADR currency bug, stale-build detection):
   `DATA_VERIFICATION_2026-08-22.md`.
 - CLAUDE.md's "Data sources & limits" and "Lookahead / point-in-time integrity"

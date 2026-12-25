@@ -5,14 +5,9 @@ Self-check for sec/cover_page.py's pure parsing logic (no network). The 3
 fixture strings below are the EXACT text (whitespace and all) pulled live
 from real EDGAR filings 2026-08-12 -- see cover_page.py's own docstring for
 the accession numbers this reconciles against.
-
-Usage: python tests/data_collection/test_sec_cover_page.py
 """
 
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -115,15 +110,3 @@ def test_date_first_there_were_style():
     assert asof == pd.Timestamp("2004-06-30")
     print("OK: extract_shares_outstanding parses the date-first 'As of DATE, there were N shares "
           "... outstanding' template")
-
-
-if __name__ == "__main__":
-    test_extracts_aapl_sentence_style()
-    test_extracts_xom_10k_parenthetical_style()
-    test_extracts_xom_10q_tabular_style()
-    test_no_match_returns_nan()
-    test_none_text_returns_nan()
-    test_rejects_implausibly_large_share_count()
-    test_rejects_date_far_from_filing_date()
-    test_date_first_there_were_style()
-    print("\nAll cover_page tests passed.")

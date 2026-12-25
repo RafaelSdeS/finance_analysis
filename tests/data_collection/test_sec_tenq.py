@@ -24,15 +24,9 @@ structure, verified live against EDGAR 2026-08-01):
   - build_cik_history: as-first-reported dedup, skips a filing whose HTML
     crashes pd.read_html or is the pre-HTML plain-.txt era (Feb 2001 AAPL
     shape) without losing the CIK's other good filings.
-
-Usage: python tests/data_collection/test_sec_tenq.py
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -270,17 +264,3 @@ def test_build_cik_history_attaches_shares_outstanding_from_cover_page():
     assert df.iloc[0]["shares_outstanding"] == 45_678_901.0
     assert df.iloc[0]["shares_outstanding_asof"] == pd.Timestamp("2004-01-30")
     print("OK: build_cik_history attaches a cover-page shares_outstanding onto its own quarter row")
-
-
-if __name__ == "__main__":
-    test_parse_period_header_detects_blocks_with_colspan_duplication()
-    test_extract_statement_reconciles_real_aapl_figures()
-    test_find_statement_table_prefers_the_real_statement_over_a_decoy_summary()
-    test_find_statement_table_rejects_a_percentage_of_sales_table()
-    test_current_quarter_items_picks_max_end_date()
-    test_table_unit_multiplier_uses_caption_row_that_mentions_shares_not_a_blanket_filter()
-    test_table_unit_multiplier_excludes_a_real_non_shares_row_with_its_own_local_caption()
-    test_build_cik_history_end_to_end()
-    test_build_cik_history_skips_a_filing_whose_html_crashes_pd_read_html()
-    test_build_cik_history_as_first_reported_dedup()
-    test_build_cik_history_attaches_shares_outstanding_from_cover_page()

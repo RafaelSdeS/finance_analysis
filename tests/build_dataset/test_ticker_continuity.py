@@ -5,24 +5,16 @@ Pure code — synthetic prices/fundamentals + a temp continuity map. Covers:
   rename: prices AND fundamentals spliced, no date overlap at the boundary
   merger: prices spliced with the exchange ratio, old fundamentals dropped
   guard:  duplicate ticker+date rows after a bad map must raise
-
-Run from project root:
-    python tests/build_dataset/test_ticker_continuity.py
 """
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
-
-from src.build_dataset.continuity import apply_ticker_continuity  # noqa: E402
+from src.build_dataset.continuity import apply_ticker_continuity
 
 
 def _prices(ticker, dates, close, volume=None):
@@ -243,7 +235,3 @@ def test_keep_separate_ignores_merger():
     assert len(acq) == 2 and acq.iloc[0]["close"] == 20.0, "ACQ3 untouched"
     assert len(srv) == 3 and srv.iloc[0]["close"] == 10.0, "SRV3 untouched"
     assert not acq.duplicated("trade_date").any() and not srv.duplicated("trade_date").any()
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

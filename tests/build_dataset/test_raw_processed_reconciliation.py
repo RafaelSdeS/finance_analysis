@@ -4,7 +4,7 @@
 # ticker that dies inside the built panel is accounted for by a real,
 # traceable mechanism (kept, a documented drop reason, a continuity splice,
 # a terminal payoff, or a flagged rename candidate) -- never a silent
-# disappearance. See docs/DATA_INTEGRITY_TEST_PLAN.md P1-b.
+# disappearance. See docs/archive/DATA_INTEGRITY_TEST_PLAN.md P1-b.
 #
 # BR-only, deliberately: US collection is gated by the SEC crosswalk
 # (current listings only), so it's survivor-only by construction and a

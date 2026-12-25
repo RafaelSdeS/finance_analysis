@@ -5,6 +5,7 @@ yf/_common.py — shared fetch/repair helpers behind every yfinance collector.
 import logging
 from time import sleep
 
+import numpy as np
 import pandas as pd
 
 from .. import config
@@ -62,6 +63,9 @@ def _seed_last_date(cp: dict, ticker: str, path, col: str) -> str | None:
 
 TRUSTED_MIN_YF_ROWS = 10  # below this, a recorded yfinance span looks truncated, not genuine
 
+# A tail-only fetch goes back this far, so a dividend Yahoo publishes up to this late is noticed too.
+TAIL_OVERLAP_DAYS = 30
+
 
 def _prices_fetch_start(cp: dict, ticker: str, path, floor: str | None = None, tail_only: bool = False) -> str:
     """Where to start the prices fetch from.
@@ -71,8 +75,8 @@ def _prices_fetch_start(cp: dict, ticker: str, path, floor: str | None = None, t
     yfinance rows exist on disk (NaN num_trades, a BolsAI-only field), refetch from the
     EARLIEST of them. With none on disk, start the day after the last row.
 
-    `tail_only`: fetch only what is new. Safe only for tickers with no dividend or split since
-    the last collection (see collect_prices_yf's `full_refetch`).
+    `tail_only`: start TAIL_OVERLAP_DAYS before the last stored day instead. The overlap shows whether
+    the stored adj_close is still on today's basis (prices.py's _basis_changed).
 
     Fewer than TRUSTED_MIN_YF_ROWS yfinance rows is treated as a truncated fetch and restarts
     from the floor; anchoring on it would lock the ticker out of its real history. Harmless
@@ -84,10 +88,8 @@ def _prices_fetch_start(cp: dict, ticker: str, path, floor: str | None = None, t
         yf_start = pd.read_parquet(path, columns=["trade_date", "num_trades"])
         yf_start = yf_start[yf_start["num_trades"].isna()]
         if len(yf_start) >= TRUSTED_MIN_YF_ROWS:
-            if tail_only:
-                last = yf_start["trade_date"].max()
-                return (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-            return str(yf_start["trade_date"].min().date())
+            first, last = yf_start["trade_date"].agg(["min", "max"])
+            return str(max(first, last - pd.Timedelta(days=TAIL_OVERLAP_DAYS) if tail_only else first).date())
         if len(yf_start):
             log.warning("prices %s: only %d yfinance row(s) on disk (below the %d-row trust "
                         "floor) -- treating as a possibly-truncated fetch, retrying from the "
@@ -170,14 +172,20 @@ def _repair_bad_ohlc(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
 
 def _extract_dividends(ticker: str, raw: pd.DataFrame) -> pd.DataFrame:
     """The Dividends column of an already-fetched prices response, in the on-disk dividends
-    schema (same shape as collect_dividends_yf). Possibly empty, never None."""
-    divs = raw["Dividends"] if "Dividends" in raw.columns else pd.Series(dtype=float)
-    divs = divs[divs > 0]
+    schema (same shape as collect_dividends_yf). Possibly empty, never None.
+
+    Yahoo divides each dividend by every later split. Undo that, as prices.py does for price and
+    volume: `value_per_share` is what was paid per share held that day. The response always runs
+    to today, so it lists every split it applied."""
+    none = pd.Series(0.0, index=raw.index)
+    divs, splits = raw.get("Dividends", none), raw.get("Stock Splits", none)
+    divs, splits = divs[divs > 0], splits[splits > 0]
+    later_splits = np.array([splits[splits.index > d].prod() for d in divs.index], dtype=float)
     return pd.DataFrame({
         "ex_date": divs.index.tz_localize(None),
         "payment_date": None,
         "type": "UNKNOWN",  # ponytail: yfinance can't distinguish JCP vs Dividendo
-        "value_per_share": divs.values,
+        "value_per_share": divs.values * later_splits,
         "adjusted": False,
         "ticker": ticker,
     })

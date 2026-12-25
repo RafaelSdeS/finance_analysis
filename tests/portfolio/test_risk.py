@@ -6,22 +6,25 @@ trailing window from the real point-in-time liquid universe (proposal §2.5
 "Done when").
 
 Needs data/processed/ml_dataset.parquet -- data group.
-Run: python tests/portfolio/test_risk.py
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+from src.build_dataset.paths import OUTPUT_PATH
+from src.portfolio import universe
+from src.portfolio.risk import add_cash_row_col, shrinkage_cov
 
-from src.build_dataset.paths import OUTPUT_PATH  # noqa: E402
-from src.portfolio import universe  # noqa: E402
-from src.portfolio.risk import add_cash_row_col, condition_number, is_psd, shrinkage_cov  # noqa: E402
+
+def condition_number(sigma):
+    return float(np.linalg.cond(sigma.to_numpy()))
+
+
+def is_psd(sigma, tol=1e-8):
+    """The tolerance absorbs floating-point noise around exact-zero eigenvalues."""
+    return bool(np.all(np.linalg.eigvalsh(sigma.to_numpy()) >= -tol))
 
 
 def test_degenerate_case():
@@ -105,7 +108,3 @@ def test_real_window():
     assert improves_ok, (
         "shrinkage improves conditioning vs raw sample cov on the real window"
         f" -- raw={raw_cond:.2e}, shrunk={shrunk_cond:.2e}")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

@@ -11,17 +11,13 @@ FIRST attempt -- no retry at all, unlike a connection error. Nothing
 downstream catches this per-filing either, so it crashed the whole CIK's
 fundamentals build. Fixed by moving raise_for_status() inside the retry
 loop's try block.
-
-Usage: python tests/data_collection/test_sec_http.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
+import pytest
 import requests
 
 from src.data_collection.sec import http
@@ -43,12 +39,12 @@ def test_transient_5xx_is_retried_not_raised():
     print("OK: a transient 5xx status is retried, not raised immediately")
 
 
-def test_persistent_5xx_gives_up_after_retries():
+def test_persistent_5xx_raises_after_retries():
+    """None means "doesn't exist" to every caller. An outage must not look like that."""
     with mock.patch.object(http, "_throttle"), mock.patch.object(http.time, "sleep"), \
-         mock.patch("requests.get", side_effect=[_resp(503), _resp(503), _resp(503)]):
-        resp = http.get("https://www.sec.gov/whatever")
-    assert resp is None, "must give up and return None after exhausting retries, not raise"
-    print("OK: a persistent 5xx exhausts retries and returns None rather than raising")
+         mock.patch("requests.get", side_effect=[_resp(503), _resp(503), _resp(503)]), \
+         pytest.raises(RuntimeError, match="failed after 3 attempts"):
+        http.get("https://www.sec.gov/whatever")
 
 
 def test_404_returns_none_without_retry():
@@ -67,7 +63,8 @@ def test_retry_backs_off_before_each_attempt():
     # BACKOFF_BASE * 2**attempt before each retry (not before the final,
     # already-failed attempt).
     with mock.patch.object(http, "_throttle"), mock.patch.object(http.time, "sleep") as fake_sleep, \
-         mock.patch("requests.get", side_effect=[_resp(503), _resp(503), _resp(503)]):
+         mock.patch("requests.get", side_effect=[_resp(503), _resp(503), _resp(503)]), \
+         pytest.raises(RuntimeError):
         http.get("https://www.sec.gov/whatever")
     assert fake_sleep.call_args_list == [mock.call(http.BACKOFF_BASE * 2**0), mock.call(http.BACKOFF_BASE * 2**1)], (
         f"expected 2 backoff sleeps (after attempts 0 and 1, none after the final attempt), "
@@ -124,13 +121,3 @@ def test_404_on_archive_url_is_not_cached():
             "a 404 must not be cached -- the next call must hit the network again"
         assert mock_get.call_count == 2
     print("OK: a 404 on an Archives URL is not cached, so a later real fetch isn't blocked by it")
-
-
-if __name__ == "__main__":
-    test_transient_5xx_is_retried_not_raised()
-    test_persistent_5xx_gives_up_after_retries()
-    test_404_returns_none_without_retry()
-    test_retry_backs_off_before_each_attempt()
-    test_archive_url_cached_on_disk_second_call_skips_network_and_throttle()
-    test_non_archive_url_never_cached()
-    test_404_on_archive_url_is_not_cached()

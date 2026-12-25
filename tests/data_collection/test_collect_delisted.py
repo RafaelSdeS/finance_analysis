@@ -5,9 +5,6 @@ The candidate filter is pure code and always runs. The anchor checks need the
 delisted parquets on disk (python -m src.data_collection.br.collect_delisted) and
 SKIP gracefully until then — they are the regression net that catches the API
 silently returning stale/extended data for a dead ticker.
-
-Run from project root:
-    python tests/data_collection/test_collect_delisted.py
 """
 
 import sys
@@ -18,10 +15,9 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
 
-from src.data_collection.br import collect_delisted, collectors  # noqa: E402
-from src.data_collection.br.collect_delisted import candidate_tickers  # noqa: E402
+from src.data_collection.br import collect_delisted, collectors
+from src.data_collection.br.collect_delisted import candidate_tickers
 
 # Known true last-trade dates, verified live against /stocks/{t}/history 2026-07-11.
 # These are point-in-time facts, not derived from code -- if a vendor later
@@ -86,7 +82,3 @@ def test_main_collects_all_tickers_in_one_call():
     assert tickers == ["AAAA3", "BBBB3", "CCCC3"], tickers
     assert mode == "full_scale"
     print("PASS  main() collects all tickers in a single call")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

@@ -16,6 +16,7 @@ import logging
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from . import crosswalk, http
 
 log = logging.getLogger("sec")
@@ -53,7 +54,7 @@ def collect_company_info(tickers: list[str], flush_every: int = 500) -> pd.DataF
     config.US_SEC_DIR.mkdir(parents=True, exist_ok=True)
 
     def _flush():
-        pd.DataFrame(rows, columns=_COLUMNS).to_parquet(config.US_COMPANY_INFO_PATH, index=False)
+        write_parquet(pd.DataFrame(rows, columns=_COLUMNS), config.US_COMPANY_INFO_PATH)
 
     for i, ticker in enumerate(tickers, 1):
         if ticker in done:

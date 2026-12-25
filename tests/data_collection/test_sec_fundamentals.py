@@ -49,16 +49,11 @@ to derive). build_company_fundamentals now enforces the invariant itself as
 a final defensive filter, dropping any row that still violates it regardless
 of which tier or root cause produced it -- the one choke point all three
 tiers converge through.
-
-Usage: python tests/data_collection/test_sec_fundamentals.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -587,25 +582,3 @@ def test_skip_existing_resumes_past_already_collected_tickers():
                                                   workers=1, skip_existing=False)
         assert sorted(built) == [1, 2], f"default (skip_existing=False) must rebuild every ticker, got {built}"
     print("OK: skip_existing resumes past already-collected tickers; default still rebuilds everything")
-
-
-if __name__ == "__main__":
-    test_non_calendar_fiscal_year_end_does_not_precede_filing()
-    test_non_calendar_fiscal_year_end_fixes_every_row_not_just_the_flagged_one()
-    test_short_filing_lag_does_not_round_derived_end_past_filing_date()
-    test_tier_boundary_near_duplicate_end_dates_are_deduped()
-    test_source_data_anomaly_is_dropped_not_left_in()
-    test_build_company_fundamentals_does_not_crash_when_ex27_is_the_only_tier()
-    test_shares_outstanding_outlier_rejected_across_combined_tiers()
-    test_trusted_reference_excludes_a_tier_value_the_floor_guard_would_reject()
-    test_predecessor_entity_rows_are_dropped()
-    test_implausibly_tiny_fundamental_is_rejected_not_left_in()
-    test_derive_annual_q4_consumes_the_item6_row()
-    test_derive_annual_q4_keeps_annual_row_when_quarters_incomplete()
-    test_derive_annual_q4_rejected_when_share_of_fy_implausible()
-    test_tier_priority_prefers_tenq_over_item6()
-    test_validate_us_fundamentals_warns_on_impossible_values()
-    test_validate_us_fundamentals_warns_on_identity_violations()
-    test_validate_us_fundamentals_warns_on_period_schema_issues()
-    test_collect_fundamentals_us_logs_validation_warnings()
-    test_skip_existing_resumes_past_already_collected_tickers()

@@ -134,8 +134,8 @@ LOG_DIR = PROJECT / "artifacts/logs/collection"
 DIVIDENDS_YEARS = 20  # API max; covers full history
 
 # --- Source per data type, for every mode (see docs/archive/BOLSAI_EXIT_PLAN.md) ---
-# "bolsai" opts one data type back into the paid path. Never set fundamentals to "yfinance"
-# for BR: its Brazilian financials are wrong in level, not just thin.
+# "bolsai" opts one data type back into the paid path. There is no yfinance collector for BR
+# fundamentals on purpose: its Brazilian financials are wrong in level, not just thin.
 DATA_SOURCE = {"prices": "yfinance", "fundamentals": "cvm", "dividends": "yfinance"}
 YF_SUFFIX = ".SA"
 YF_RETRIES = 3

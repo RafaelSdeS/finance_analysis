@@ -11,20 +11,12 @@ both would keep passing forever, since "0 warnings" reads as clean either way.
 This synthesizes a known-implausible jump directly, so the warning path is
 proven to actually fire, independent of whatever happens to be on disk --
 covers the gap for both BR and US, which share this one validator.
-
-Run from project root:
-    python tests/data_collection/test_validate_price_jump.py
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.data_collection import validate  # noqa: E402
+from src.data_collection import validate
 
 
 def _price_df(adj_close: list[float]) -> pd.DataFrame:
@@ -57,7 +49,3 @@ def test_normal_series_has_no_jump_warning():
     r = validate.validate_prices(df)
     assert r.passed
     assert not any("adj_close moving >" in w for w in r.warnings), r.warnings
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

@@ -27,72 +27,35 @@ def make_client(base_url: str, api_key: str | None = None) -> httpx.Client:
     )
 
 
-def get_json(client: httpx.Client, path: str, params: dict | None = None) -> dict:
-    """GET with backoff retry. Returns parsed JSON or raises after max retries."""
-    last_err = None
+def _get(client: httpx.Client, path: str, params: dict | None, read):
+    """`read(response)` after a GET with retries; a ValueError from `read` is retried too."""
+    problem = None
     for attempt in range(config.MAX_RETRIES):
+        if attempt:
+            wait = min(config.BACKOFF_BASE * 2 ** (attempt - 1), config.BACKOFF_MAX)
+            log.warning("%s: %s, retry in %ds", path, problem, wait)
+            time.sleep(wait)
         try:
             r = client.get(path, params=params or {})
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
-            last_err = e
-            if attempt + 1 < config.MAX_RETRIES:
-                wait = min(config.BACKOFF_BASE * 2 ** attempt, config.BACKOFF_MAX)
-                log.warning("%s: network error (%s), retry in %ds", path, e, wait)
-                time.sleep(wait)
+            problem = f"network error ({e})"
             continue
-
-        if r.status_code == 200:
-            try:
-                return r.json()
-            except ValueError:
-                # BCB intermittently returns an empty 200 body — transient, retry
-                last_err = "empty/non-JSON 200 body"
-                if attempt + 1 < config.MAX_RETRIES:
-                    wait = min(config.BACKOFF_BASE * 2 ** attempt, config.BACKOFF_MAX)
-                    log.warning("%s: %s, retry in %ds", path, last_err, wait)
-                    time.sleep(wait)
-                continue
-
         if r.status_code in RETRYABLE_STATUS:
-            last_err = f"HTTP {r.status_code}"
-            if attempt + 1 < config.MAX_RETRIES:
-                wait = min(config.BACKOFF_BASE * 2 ** attempt, config.BACKOFF_MAX)
-                log.warning("%s: HTTP %d, retry in %ds", path, r.status_code, wait)
-                time.sleep(wait)
+            problem = f"HTTP {r.status_code}"
             continue
+        r.raise_for_status()  # any other 4xx is our mistake: don't retry
+        try:
+            return read(r)
+        except ValueError:
+            problem = "empty/non-JSON 200 body"
+    raise RuntimeError(f"max retries exceeded for {path}: {problem}")
 
-        # 4xx (other than 429): client error, don't retry
-        r.raise_for_status()
 
-    raise RuntimeError(f"max retries exceeded for {path}: {last_err}")
+def get_json(client: httpx.Client, path: str, params: dict | None = None) -> dict:
+    """GET returning parsed JSON. BCB intermittently answers 200 with an empty body: retried."""
+    return _get(client, path, params, lambda r: r.json())
 
 
 def get_text(client: httpx.Client, path: str, params: dict | None = None) -> str:
-    """GET with retry, returning text (CSV/HTML). Separate from get_json, whose retry on an empty
-    body is specific to BCB."""
-    last_err = None
-    for attempt in range(config.MAX_RETRIES):
-        try:
-            r = client.get(path, params=params or {})
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
-            last_err = e
-            if attempt + 1 < config.MAX_RETRIES:
-                wait = min(config.BACKOFF_BASE * 2 ** attempt, config.BACKOFF_MAX)
-                log.warning("%s: network error (%s), retry in %ds", path, e, wait)
-                time.sleep(wait)
-            continue
-
-        if r.status_code == 200:
-            return r.text
-
-        if r.status_code in RETRYABLE_STATUS:
-            last_err = f"HTTP {r.status_code}"
-            if attempt + 1 < config.MAX_RETRIES:
-                wait = min(config.BACKOFF_BASE * 2 ** attempt, config.BACKOFF_MAX)
-                log.warning("%s: HTTP %d, retry in %ds", path, r.status_code, wait)
-                time.sleep(wait)
-            continue
-
-        r.raise_for_status()
-
-    raise RuntimeError(f"max retries exceeded for {path}: {last_err}")
+    """GET returning text (CSV/HTML)."""
+    return _get(client, path, params, lambda r: r.text)

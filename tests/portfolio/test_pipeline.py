@@ -5,22 +5,16 @@ prediction yet / not enough risk-model history yet), a tilt toward the
 higher-alpha name, then a full run through backtest.run_backtest() end to
 end.
 
-Fast group (synthetic only). Run: python tests/portfolio/test_pipeline.py
+Fast group (synthetic only).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio.backtest import run_backtest  # noqa: E402
-from src.portfolio.pipeline import make_full_weights_fn, scaled_sigma  # noqa: E402
-from src.portfolio.risk import shrinkage_cov  # noqa: E402
+from src.portfolio.backtest import run_backtest
+from src.portfolio.pipeline import make_full_weights_fn, scaled_sigma
+from src.portfolio.risk import shrinkage_cov
 
 
 def _synthetic_prices(n_days=400, n_tickers=5, seed=0):
@@ -127,7 +121,3 @@ def test_pipeline():
     assert e2e_ok, (
         "runs end-to-end through run_backtest with no NaN in the equity curve"
         f" -- {len(curve)} daily obs, final value={curve.iloc[-1]:.4f}")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

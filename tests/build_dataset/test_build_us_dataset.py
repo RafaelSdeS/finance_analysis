@@ -3,22 +3,14 @@
 build_us_dataset.py — SIC->sector mapping, company_info cik-collision guard,
 US macro merge (no-lookahead + rate conversions), daily valuation ratios
 computed fresh (not re-anchored), and the universe gate.
-
-Run from project root: python tests/build_dataset/test_build_us_dataset.py
-or: pytest tests/build_dataset/test_build_us_dataset.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset import build_us_dataset as us  # noqa: E402
-from src.build_dataset import cagr_handler as ch  # noqa: E402
+from src.build_dataset import build_us_dataset as us
+from src.build_dataset import cagr_handler as ch
 
 
 def approx(a: float, b: float, tol: float = 1e-6) -> bool:
@@ -387,7 +379,3 @@ def test_make_merge_batch_fn_matches_unbatched_merge(tmp_path, monkeypatch) -> N
     unbatched = unbatched.set_index(key).sort_index()[sorted(unbatched.columns.difference(key))]
     batched = batched.set_index(key).sort_index()[sorted(batched.columns.difference(key))]
     pd.testing.assert_frame_equal(unbatched, batched)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -41,6 +41,15 @@ def _chunk_dates(start: str, end: str, years: int):
         s = chunk_end.to_pydatetime() + timedelta(days=1)
 
 
+def write_parquet(df: pd.DataFrame, path) -> None:
+    """Every collector writes through here. An interrupted run leaves the old file intact, never a
+    truncated one: some of this history was paid for and can't be downloaded again."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    df.to_parquet(tmp, index=False)
+    tmp.replace(path)
+
+
 def _merge_save(df_new, path, date_col, validator, ticker_label=""):
     """Append to the parquet, dedup on date_col, validate, write. Idempotent. Only the new batch
     is validated, so an old glitch already on disk doesn't block new rows forever."""
@@ -65,6 +74,5 @@ def _merge_save(df_new, path, date_col, validator, ticker_label=""):
     df = (df.drop_duplicates(subset=dedup_cols, keep="last")
             .sort_values(date_col)
             .reset_index(drop=True))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
+    write_parquet(df, path)
     return df

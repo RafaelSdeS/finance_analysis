@@ -18,18 +18,14 @@ _TAX_RATE = 0.34  # statutory IRPJ+CSLL, an approximation of each company's effe
 
 
 def _ttm(q: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
-    """Single-quarter flows -> trailing twelve months, on a complete quarter-end grid, so a missing
-    filing gives NaN instead of summing non-adjacent quarters. `q`: one cnpj, sorted by
-    reference_date."""
-    if q.empty:
-        return q.assign(**{c: pd.Series(dtype=float) for c in cols})
-    full_idx = pd.date_range(q["reference_date"].min(), q["reference_date"].max(), freq="QE")
-    grid = q.set_index("reference_date")[cols].reindex(full_idx)
-    ttm = grid.rolling(4, min_periods=4).sum()
-    out = q.copy()
-    for c in cols:
-        out[c] = ttm[c].reindex(q["reference_date"]).to_numpy()
-    return out
+    """Single-quarter flows -> trailing twelve months: each row plus the quarters ending 3, 6 and 9
+    months earlier, NaN if one is missing. Looked up by month, so quarters may end in any month and
+    a filing dated a day off still counts. `q`: one cnpj."""
+    month = q["reference_date"].dt.year * 12 + q["reference_date"].dt.month
+    by_month = q[cols].set_axis(month)
+    by_month = by_month[~by_month.index.duplicated(keep="last")]
+    ttm = sum(by_month.reindex(month - lag).to_numpy(dtype=float) for lag in (9, 6, 3, 0))
+    return q.assign(**dict(zip(cols, ttm.T)))
 
 
 def ratios_from_statements(q: pd.DataFrame, corporate_name: str) -> pd.DataFrame:

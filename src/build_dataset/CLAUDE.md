@@ -17,6 +17,7 @@ company_info, macro, dividends ────────────────�
 |---|---|
 | `build_ml_dataset.py`, `build_us_dataset.py` | BR and US entrypoints |
 | `chunked.py` | `compute_features_chunked()`: the three memory-bounded passes |
+| `console.py` | the section header every step prints |
 | `memory.py` | batch size from free memory, process cap, `reclaim()` |
 | `loaders.py`, `paths.py` | input readers, path constants |
 | `repair.py` | rescales `adj_*` where the vendor never applied a split |
@@ -25,10 +26,9 @@ company_info, macro, dividends ────────────────�
 | `merge.py` | as-of merges of fundamentals, company info, macro and dividends |
 | `features.py` | per-ticker features: technicals, ratios, trends, `*_zhist_5y` |
 | `cross_sectional.py` | sector- and market-relative features; needs the whole universe at once |
-| `cagr_handler.py` | CAGR backfill, plus a CLI |
+| `cagr_handler.py` | CAGR backfill; as a script, prints one ticker |
 | `clean.py`, `manifest.py` | final dedupe and inf-to-NaN; manifest, split config, snapshots |
 | `terminal_events.py` | realized payoff of tickers that die inside the panel |
-| `scale_features.py` | train-only `RobustScaler` |
 | `build_top50_universe.py` | point-in-time liquid universe, quarterly |
 
 ## Point-in-time
@@ -48,6 +48,8 @@ company_info, macro, dividends ────────────────�
 
 ## Splits, renames, deaths
 
+- A missing `filing_dates.parquet` or `corporate_events.parquet` stops the build. Without them it would use legal deadlines
+  (lookahead) or leave fake split returns in.
 - **Order matters:** splits are repaired under each company's original name, then renamed legs are spliced.
 - Split repair divides `adj_*` prices by the factor and multiplies `volume_adjusted`; raw `close` and `volume` stay as
   traded. **Don't add a "is this split real?" persistence guard**: it was tried three times and always rejected genuine
@@ -67,14 +69,14 @@ company_info, macro, dividends ────────────────�
   value is a year-over-year change of a single quarter, hence `*_yoy_1q`. `*_trend_4q` is the slow counterpart; keep both.
 - `*_zhist_5y` compares a company with its own past 5 years. It is causal, so it needs no train/test split.
 - Valuation ratios are re-anchored to each day's close. A mid-quarter split skews them until the next filing.
+- `n_quarters_available` is NaN before the first filing. It used to hold the number of quarters still to come.
 - `payout_ratio` and `dividend_coverage_ratio` use trailing-12-month dividends, not the latest payment.
-- Peer means exclude the ticker itself and count only non-NaN peers.
+- Sector means include the ticker itself and count only non-NaN peers.
 
 ## NaN policy
 
 - **Structural** (warm-up, before the first filing): trimmed by a global start date.
 - **Informative** (CAGR undefined): flagged by `cagr_*_defined` and `n_quarters_available`, never filled.
 - **Error:** may only appear as a prefix of a ticker's history (`test_final_dataset.py` checks this).
-- **Extreme ratios** from near-zero denominators stay as they are. The scaler's fit is robust, but its transform is
-  linear, so extremes stay extreme.
+- **Extreme ratios** from near-zero denominators stay as they are. Trees don't mind; a linear model needs clipping.
 - Filings received more than 180 days after quarter-end are dropped (about 0.9% of rows).

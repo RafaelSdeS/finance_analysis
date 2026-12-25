@@ -1,9 +1,12 @@
 # US Final Dataset — Stage 2 Build Plan
 
+> **2026-12-25:** what is still open is listed in `NEXT_STEPS.md`, section 5. The steps below without a tick were either done
+> without being ticked or moved there, so they are plain bullets now.
+
 Produce `data/processed/us_ml_dataset.parquet`, the US analogue of
 `data/processed/ml_dataset.parquet`, from the raw data already collected under
 `data/raw/us/`. This is Phase 6's remaining two boxes in
-`docs/US_EQUITIES_EXPANSION_PLAN.md`, planned out properly.
+`docs/archive/US_EQUITIES_EXPANSION_PLAN.md`, planned out properly.
 
 **Written 2026-07-31.** Every number below was measured against the data actually on
 disk today, not estimated.
@@ -139,7 +142,7 @@ and Pass 2's slim 11-column projection is ~2.6 GB at full scale.
 columns × 15.4M × 8B ≈ 20 GB dense). §4.6 handles this. Two cheap multipliers apply
 regardless of universe choice:
 
-- [ ] **Cast float columns to `float32` before writing.** Halves both disk and every
+- **Cast float columns to `float32` before writing.** Halves both disk and every
       transient copy. For ML features float32 is ample. One line at the end of
       `clean_dataset`'s US path — do **not** touch the BR build.
 
@@ -164,13 +167,13 @@ Point-in-time correctness does not depend on this gate at all — it is guarante
 is *stale* fundamentals, and the model already sees that directly via
 `days_since_fundamental` and `fundamentals_tier`.
 
-- [ ] Skip `filter_excessive_filing_lag` in the US build.
-- [ ] **Expect, and measure, a consequence:** because merge_asof correctly refuses to show
+- Skip `filter_excessive_filing_lag` in the US build.
+- **Expect, and measure, a consequence:** because merge_asof correctly refuses to show
       a fundamental before its `filed` date, the item6 tier does **not** retroactively fill
       2001–2006 for point-in-time purposes — a 2003 trade date sees nothing from a table
       published in 2006. Merged-dataset fundamentals coverage pre-2009 will therefore be
       much thinner than the raw fundamentals row counts suggest. This is correct behaviour
-      (`US_EQUITIES_EXPANSION_PLAN.md` §5.2 says the same about the 2007–2008 comparatives),
+      (`archive/US_EQUITIES_EXPANSION_PLAN.md` §5.2 says the same about the 2007–2008 comparatives),
       but it must be measured and stated, not discovered later as a surprise.
 
 ### D3 — `sector` from SIC
@@ -233,16 +236,16 @@ params on existing modules. No new package, no abstraction layer, no region stra
 | `cdi` | *(none)* | drop the column; nothing downstream reads it (verified: only `merge_macro` mentions it) |
 | `ipca` (monthly rate, %) | `cpi_sa` index level → MoM % | `pct_change()*100` |
 
-- [ ] **`DTB3`, not `fed_funds`.** `fed_funds` is monthly (864 rows), so BR's
+- **`DTB3`, not `fed_funds`.** `fed_funds` is monthly (864 rows), so BR's
       `selic_trend_20d` — a literal 20-row shift on the raw daily series — would silently
       become a 20-*month* diff. `DTB3` is daily and reaches 1954, giving the trend column
       identical semantics to BR's.
-- [ ] **Publication lag, same treatment as IPCA.** CPI is released ~2 weeks after month
+- **Publication lag, same treatment as IPCA.** CPI is released ~2 weeks after month
       end; the BR code already shifts `reference_date` by `+1 month + 15 days` before the
       asof merge, precisely to stop up to ~40 days of future inflation leaking into every
       day of the reference month. Apply the identical shift to `cpi_sa`. **This is a
       no-lookahead requirement, not a nicety.** `DTB3` is same-day published — no shift.
-- [ ] Emit `ipca_daily_equiv` the same way (geometric decompounding), for the same reason.
+- Emit `ipca_daily_equiv` the same way (geometric decompounding), for the same reason.
 
 **Naming note, decided:** the US merge emits columns literally named `selic` and `ipca`.
 Ugly, but it means `compute_macro_features` and `compute_advanced_features`
@@ -253,7 +256,7 @@ is a larger diff touching the BR dataset schema, its tests, its manifest units a
 scaler metadata, for cosmetics. Say the word if you want the rename instead; it is a
 separate, mechanical change.
 
-- [ ] *(Optional, ~2 strings)* `vix` and `term_spread_10y2y` are already collected and
+- *(Optional, ~2 strings)* `vix` and `term_spread_10y2y` are already collected and
       merge through the same loop for free. Left out of v1 to keep the schema BR-aligned.
 
 ### 4.3 `merge_company_info_us()` — ~15 lines ✅ DONE
@@ -323,7 +326,7 @@ not).
       `compute_price_features`, never a row in the output. Verified working on a 4-ticker
       (AAPL/GE/KO/SPY) mini end-to-end run — `beta_1y`/`momentum_vs_market_1m` populate
       with plausible non-null rates (§ mini-run below).
-- [ ] **Known limitation, unchanged:** SPY starts 1993, US price history reaches 1962 —
+- **Known limitation, unchanged:** SPY starts 1993, US price history reaches 1962 —
       `beta_1y`/`momentum_vs_market_*` are NaN before 1993. Not fixed for v1.
 
 ### 4.6 Manifest / split config / scaler at 15M rows — ⚠️ NOT DONE, real OOM risk
@@ -336,15 +339,15 @@ scale, with columns still `float64`, that's **~23 GB dense**, comfortably over a
 RAM. The 4-ticker mini-run (§ below) didn't surface this because it's far too small to hit
 it. Still to do, none of it started:
 
-- [ ] `float32` cast on the US write path (halves the 23GB estimate to ~11.5GB — likely
+- `float32` cast on the US write path (halves the 23GB estimate to ~11.5GB — likely
       still not enough alone).
-- [ ] `write_manifest_from_parquet(path)` — read one column at a time
+- `write_manifest_from_parquet(path)` — read one column at a time
       (`pd.read_parquet(path, columns=[c])`) instead of the full frame, reusing the
       existing manifest-dict construction logic.
-- [ ] `write_split_config` — needs `trade_date` only; a one-column read.
-- [ ] `scale_features.main()` — pass `columns=` to its `read_parquet` when it's later
+- `write_split_config` — needs `trade_date` only; a one-column read.
+- `scale_features.main()` — pass `columns=` to its `read_parquet` when it's later
       pointed at the US dataset.
-- [ ] `sync_dataset_version` — not ported at all yet (deferred; BR's version-snapshot
+- `sync_dataset_version` — not ported at all yet (deferred; BR's version-snapshot
       shutil.copy2 logic wasn't needed to prove the pipeline works, see Phase C status).
 
 ---
@@ -403,7 +406,7 @@ Each phase ends green before the next starts, per the standing rule.
       → manifest/split-config write. **Skipped by design, confirmed absent from the call
       graph**: split repair, ticker continuity, `attach_filing_dates`,
       `filter_excessive_filing_lag`.
-- [ ] **NOT yet run at the real 2,960-ticker/15.4M-row scale** — deliberately, per explicit
+- **NOT yet run at the real 2,960-ticker/15.4M-row scale** — deliberately, per explicit
       instruction (2026-07-31): the dividends collection job (PID 124339) was still running
       when this was built, and §4.6's memory-safety work (float32 cast + streaming
       manifest read-back) isn't done yet either, which on its own risks OOM on this
@@ -411,7 +414,7 @@ Each phase ends green before the next starts, per the standing rule.
       src.build_dataset.build_us_dataset` for real until: (1) dividends finishes
       (`ls data/raw/us/dividends | wc -l` reaches 10,432, or close to it net of genuinely
       uncoverable tickers), AND (2) §4.6 is done.
-- [ ] Expect ~15.4M rows and a build noticeably longer than BR's, once run.
+- Expect ~15.4M rows and a build noticeably longer than BR's, once run.
 
 ### Phase C.5 — no-lookahead audit ✅ DONE 2026-07-31, clean
 
@@ -478,16 +481,16 @@ exactly the two already listed (dividends completion, §4.6 memory safety) — t
 does not surface a new one.
 
 ### Phase D — dividends (blocked on PID 124339)
-- [ ] Confirm the dividends job finished; re-run the build with `merge_dividends` +
+- Confirm the dividends job finished; re-run the build with `merge_dividends` +
       `compute_dividend_features` active.
-- [ ] Confirm `has_dividends` correctly separates "never collected" from "confirmed zero".
+- Confirm `has_dividends` correctly separates "never collected" from "confirmed zero".
 
 ### Phase E — deferred, opt-in
-- [ ] EBITDA: add `DepreciationDepletionAndAmortization` to `CONCEPT_MAP`, re-collect,
+- EBITDA: add `DepreciationDepletionAndAmortization` to `CONCEPT_MAP`, re-collect,
       unlock the 8 NaN'd ebitda-family columns.
-- [ ] `^GSPC` splice for pre-1993 benchmark coverage.
-- [ ] US ticker continuity (renames/mergers).
-- [ ] Point-in-time US universe builder, the analogue of `build_top50_universe.py`.
+- `^GSPC` splice for pre-1993 benchmark coverage.
+- US ticker continuity (renames/mergers).
+- Point-in-time US universe builder, the analogue of `build_top50_universe.py`.
 
 ---
 
@@ -496,18 +499,18 @@ does not surface a new one.
 Ported from `tests/build_dataset/test_final_dataset.py`, as
 `tests/build_dataset/test_us_final_dataset.py`:
 
-- [ ] **No lookahead.** No row where `trade_date < fundamentals_available_date`. The
+- **No lookahead.** No row where `trade_date < fundamentals_available_date`. The
       already-verified `end <= fundamentals_available_date` invariant holds in raw.
-- [ ] **No macro lookahead.** No row sees a CPI reading before its publication date.
-- [ ] **Prefix-shaped NaN.** No interior NaN holes per ticker in merged fundamentals.
-- [ ] **Rolling-window percentiles** (`volatility_*_percentile`) use rolling rank, not
+- **No macro lookahead.** No row sees a CPI reading before its publication date.
+- **Prefix-shaped NaN.** No interior NaN holes per ticker in merged fundamentals.
+- **Rolling-window percentiles** (`volatility_*_percentile`) use rolling rank, not
       global rank — inherited unchanged, but assert it.
-- [ ] **Row/ticker counts** match the universe gate: 2,960 tickers, ~15.4M rows.
-- [ ] **Pre-2009 coverage measured and written down** (D2's consequence).
-- [ ] **Manifest** records: the universe gate and its non-point-in-time caveat, the
+- **Row/ticker counts** match the universe gate: 2,960 tickers, ~15.4M rows.
+- **Pre-2009 coverage measured and written down** (D2's consequence).
+- **Manifest** records: the universe gate and its non-point-in-time caveat, the
       disabled filing-lag gate, the 8 NaN ebitda columns, SPY's 1993 floor, and the 7
       `LOOKAHEAD_TAINTED_COLS` (`sector` + 6 sector-derived).
-- [ ] `ruff check .` clean; `python tests/run_all.py --group fast` green.
+- `ruff check .` clean; `python tests/run_all.py --group fast` green.
 
 ---
 
@@ -584,7 +587,7 @@ fundamentals block alone, ~17.9 GB with prices**, before a single feature is com
       there) and gained `optimize_dtypes=False` (BR keeps float64 exactly; US passes `True` →
       numeric columns to `float32`, `fundamentals_tier` to `category`, `cik` excluded — an
       identifier, not a value).
-- [ ] **Skipped: `ticker` → `category` on prices.** ~0.9 GB of the projected savings, but touches
+- **Skipped: `ticker` → `category` on prices.** ~0.9 GB of the projected savings, but touches
       `.str`/`.groupby`/`.merge` call sites shared with BR across several modules — real risk for a
       win that turned out to be unnecessary once the two items above landed (5.5 GB measured, not
       the ~5.9 GB projected). Add only if a real Phase C run still runs tight on memory.
@@ -785,7 +788,7 @@ guard only if a gap audit shows it actually bites.
 - [x] **Skipped: the float32 cast.** Turned out unnecessary once §8.0's gate-before-load +
       fundamentals-width fixes landed (measured 5.5 GB peak through the merge stage, not the
       ~11.7-17.9 GB this section was written against).
-- [ ] **Skipped: porting `sync_dataset_version`.** There is no previous US build to diff against.
+- **Skipped: porting `sync_dataset_version`.** There is no previous US build to diff against.
       Add at the second build.
 
 ### 8.3 Undocumented second OOM risk: Pass 2 — MEASURED, hit, FIXED 2026-07-31
@@ -818,7 +821,7 @@ three live copies of it: the `df.merge(bench)` result, plus the per-ticker `resu
       `test_beta_nan_before_min_periods_then_no_lookahead` (`test_cross_sectional.py`) still pass
       unchanged (independent hand-computed references, not just a self-comparison). Full fast
       suite 47/47, `ruff check` clean.
-- [ ] **Not pre-emptively done**: the `ticker`/`sector` → `category` cast. Per the plan's own
+- **Not pre-emptively done**: the `ticker`/`sector` → `category` cast. Per the plan's own
       "measure, don't pre-fix" guidance — the beta-loop fix removes the one confirmed *second*
       full-universe copy; `df` itself staying resident through Pass 2 is expected/by-design (needs
       the whole market for cross-sectional stats). Revisit only if a real run still runs tight
@@ -874,16 +877,16 @@ real regression guard, not a tautology. Full fast suite 47/47, `ruff check` clea
 The two `NVRM ... Out of memory` kernel messages at 14:56 are GPU VRAM, predate the 15:00 launch,
 and are unrelated — not an OOM-kill of this job.
 
-- [ ] **Correct the completion criterion** in §1 (and in the session memory note): `ls
+- **Correct the completion criterion** in §1 (and in the session memory note): `ls
       data/raw/us/dividends | wc -l == 10432` is **unreachable by construction** — a file is only
       written when a ticker has *ever* paid a dividend, and most of the 10,432 (warrants `*W`,
       units `*U`, shells, plain non-payers) never do. Use the checkpoint entry count or a clean log
       exit instead.
-- [ ] Drop "blocked on PID 124339" from Phase D — nothing is blocking it.
+- Drop "blocked on PID 124339" from Phase D — nothing is blocking it.
 
 ### 8.5 Cosmetic
 
-- [ ] `close_price` survives into the US output: BR's `recompute_valuation_daily` drops it at the
+- `close_price` survives into the US output: BR's `recompute_valuation_daily` drops it at the
       end, `compute_valuation_daily_us` doesn't. One line, or just leave it — it's a real column
       (close at filing date), merely unused.
 

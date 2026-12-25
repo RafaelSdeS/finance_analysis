@@ -7,9 +7,7 @@ pyarrow==23.0.1  # every read/to_parquet; pandas does not pull it in
 requests==2.34.2  # imported directly (BCB, CVM, SEC http); was only arriving via yfinance
 lxml==6.2.1  # pd.read_html parser for the SEC 10-Q / Item 6 tiers (sec/tenq.py, selected_financial_data.py)
 httpx==0.28.1
-# Stage 2 preprocessing
-scikit-learn==1.9.0
-joblib==1.5.3
+scikit-learn==1.9.0  # LedoitWolf covariance (src/portfolio/risk.py)
 # Stage 3 portfolio (src/portfolio/) -- scipy.stats for the deflated Sharpe ratio
 scipy==1.18.0
 # Stage 3 portfolio -- the cost-aware convex optimizer (proposal §5)

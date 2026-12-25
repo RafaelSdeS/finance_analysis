@@ -10,19 +10,12 @@ the real corporate_events.parquet -- a good regression guard for the 53
 already-known historical events, but it can't catch a bug in the repair
 logic itself (wrong rescale window, wrong direction, a brand-new event)
 since it only re-verifies events already baked into current data.
-
-Run from project root: python tests/build_dataset/test_repair.py
-or: pytest tests/build_dataset/test_repair.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset import repair
 
@@ -140,15 +133,12 @@ def test_repair_ignores_event_below_detectable_jump_threshold(tmp_path, monkeypa
     assert np.allclose(result["adj_close"], adj_close)
 
 
-def test_repair_skips_missing_corporate_events_file(tmp_path, monkeypatch) -> None:
-    """No corporate_events.parquet on disk (e.g. a --mode update run that never
-    collects it) must be a no-op, not a crash."""
+def test_missing_corporate_events_file_is_an_error(tmp_path, monkeypatch) -> None:
+    """Without the event log every unadjusted split would pass as a real return."""
     monkeypatch.setattr(repair, "CORPORATE_EVENTS_PATH", tmp_path / "does_not_exist.parquet")
-
     prices = _prices("TEST3", pd.date_range("2026-01-01", periods=3), [100.0, 100.0, 100.0])
-    result = repair.repair_unadjusted_splits(prices.copy())
-
-    assert np.allclose(result["adj_close"], [100.0, 100.0, 100.0])
+    with pytest.raises(FileNotFoundError):
+        repair.repair_unadjusted_splits(prices)
 
 
 def _price_series(ticker, dates, close, adj_close):
@@ -261,7 +251,3 @@ def test_glitch_repair_handles_short_series() -> None:
     result = repair.repair_isolated_adj_close_glitches(prices.copy())
 
     assert np.allclose(result["adj_close"], [5.0, 5.0])
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

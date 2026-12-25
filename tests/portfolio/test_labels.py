@@ -3,20 +3,14 @@ test_labels.py -- synthetic checks for forward_excess_return (proposal
 §2.2): hand-computed expected values, so the vectorized shift/cumsum
 implementation is checked against independent arithmetic, not itself.
 
-Fast group (synthetic only). Run: python tests/portfolio/test_labels.py
+Fast group (synthetic only).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio.labels import forward_excess_return  # noqa: E402
+from src.portfolio.labels import forward_excess_return
 
 H = 3
 
@@ -37,7 +31,7 @@ def _panel():
 def test_labels():
 
     df = _panel()
-    label = forward_excess_return(df, horizon_td=H)
+    label = forward_excess_return(df, horizon_td=H)["label"]
 
     # Hand-computed expected values, independent of the implementation's own
     # shift/cumsum machinery.
@@ -61,7 +55,7 @@ def test_labels():
 
     # Row order independence: shuffle the input, confirm output realigns correctly.
     shuffled = df.sample(frac=1, random_state=0)
-    shuffled_label = forward_excess_return(shuffled, horizon_td=H)
+    shuffled_label = forward_excess_return(shuffled, horizon_td=H)["label"]
     realign_ok = np.allclose(
         shuffled_label.reindex(df.index).to_numpy(dtype=float),
         label.to_numpy(dtype=float), equal_nan=True,
@@ -72,10 +66,18 @@ def test_labels():
     # bogus finite label -- it should come back NaN.
     df2 = _panel()
     df2.loc[0, "adj_close"] = 0.0
-    label2 = forward_excess_return(df2, horizon_td=H)
+    label2 = forward_excess_return(df2, horizon_td=H)["label"]
     nonpositive_ok = pd.isna(label2.iloc[0])
     assert nonpositive_ok, "non-positive adj_close at the base row -> NaN label"
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+def test_label_close_is_the_date_the_label_became_known():
+    df = _panel()
+    out = forward_excess_return(df, horizon_td=H)
+    assert out["label_close"].iloc[0] == df["trade_date"].iloc[H]
+    assert out["label_close"].isna().equals(out["label"].isna())
+
+    # a halt of 100 days inside the window: known only when the H-th row really traded
+    halted = df.copy()
+    halted.loc[2:, "trade_date"] += pd.Timedelta(days=100)
+    assert forward_excess_return(halted, horizon_td=H)["label_close"].iloc[1] == halted["trade_date"].iloc[1 + H]

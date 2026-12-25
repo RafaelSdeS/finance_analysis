@@ -3,10 +3,12 @@ manifest.py — reproducibility manifest, split config and immutable dataset_v{N
 Written once per build, after the parquet is on disk.
 """
 
+import filecmp
+import hashlib
 import json
 import re
 import shutil
-import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -15,7 +17,9 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from .paths import OUTPUT_PATH, ROOT, SCALER_DIR, SPLIT_CONFIG_PATH
+from src.provenance import provenance
+
+from .paths import OUTPUT_PATH, SPLIT_CONFIG_PATH, TERMINAL_EVENTS_PATH
 
 # Columns no model may use as features. `status` is TODAY's value joined onto every historical
 # row, so a 2012 row already knows whether the company survived. The others are derived from
@@ -43,74 +47,72 @@ COLUMN_UNITS = {
 # BUILD MANIFEST
 # =============================================================================
 
-def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None, parquet_path=None,
-                    survivorship_coverage=None):
-    """Reproducibility record and per-column statistics for one build, saved next to the parquet.
-    Comparing two manifests reveals distribution drift that schema checks miss.
-
-    parquet_path: read statistics from disk one column at a time instead of from `dataset`,
-        which can then be omitted. The full US panel takes ~20GB in memory.
-    dropped_no_fundamentals: tickers excluded for having no fundamentals, and why.
-    survivorship_coverage: per-year frame from sec.universe.compute_coverage() (US only).
-    The last two are recorded as "not tracked" when None.
-    """
-    # resolved at call time, so tests can monkeypatch OUTPUT_PATH
-    if output_path is None:
-        output_path = OUTPUT_PATH
-
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True, text=True, cwd=ROOT,
-        ).stdout.strip() or "unknown"
-    except OSError:
-        commit = "unknown"
-
+def _col_stats(s):
     def _f(x):
         return None if pd.isna(x) else round(float(x), 6)
 
-    def _col_stats(s):
-        return {
-            "nan_pct": round(float(s.isna().mean()) * 100, 2),
-            "mean": _f(s.mean()),
-            "std": _f(s.std()),
-            "p1": _f(s.quantile(0.01)),
-            "p50": _f(s.quantile(0.50)),
-            "p99": _f(s.quantile(0.99)),
-        }
+    return {
+        "nan_pct": round(float(s.isna().mean()) * 100, 2),
+        "mean": _f(s.mean()),
+        "std": _f(s.std()),
+        "p1": _f(s.quantile(0.01)),
+        "p50": _f(s.quantile(0.50)),
+        "p99": _f(s.quantile(0.99)),
+    }
 
-    if parquet_path is not None:
-        pf = pq.ParquetFile(parquet_path)
-        # schema only, no rows read
-        empty = pf.schema_arrow.empty_table().to_pandas()
-        columns = list(empty.columns)
-        numeric_cols = list(empty.select_dtypes(include="number").columns)
 
-        rows = pf.metadata.num_rows
-        tickers = int(pd.read_parquet(parquet_path, columns=["ticker"])["ticker"].nunique())
-        trade_date = pd.read_parquet(parquet_path, columns=["trade_date"])["trade_date"]
-        date_min, date_max = str(trade_date.min().date()), str(trade_date.max().date())
-        del trade_date
+def _col_hash(s):
+    """Exact content hash, row order included. Not the parquet file's hash: that one changes with
+    the batch size, which depends on the free memory."""
+    return hashlib.sha256(pd.util.hash_pandas_object(s, index=False).to_numpy().tobytes()).hexdigest()
 
-        column_stats = {
-            c: _col_stats(pd.read_parquet(parquet_path, columns=[c])[c])
-            for c in numeric_cols
-        }
-    else:
-        rows = len(dataset)
-        tickers = int(dataset["ticker"].nunique())
-        date_min = str(dataset["trade_date"].min().date())
-        date_max = str(dataset["trade_date"].max().date())
-        columns = list(dataset.columns)
-        numeric = dataset.select_dtypes(include="number")
-        column_stats = {c: _col_stats(numeric[c]) for c in numeric.columns}
+
+def hash_raw_inputs(raw_dir):
+    """One hash over every raw parquet's path and bytes: same hash, same inputs."""
+    h = hashlib.sha256()
+    for f in sorted(raw_dir.rglob("*.parquet")):
+        h.update(str(f.relative_to(raw_dir)).encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def write_manifest(parquet_path=None, raw_dir=None, dropped_no_fundamentals=None,
+                    survivorship_coverage=None):
+    """Reproducibility record, per-column hash and statistics for one build, saved next to the
+    parquet. Two manifests with equal column_hashes hold the same data (`diff_columns`).
+
+    The parquet is read one column at a time: the full US panel takes ~20GB in memory.
+    raw_dir: the raw tree the build read, hashed.
+    dropped_no_fundamentals: tickers excluded for having no fundamentals, and why.
+    survivorship_coverage: per-year frame from sec.universe.compute_coverage() (US only).
+    The last three are recorded as "not tracked" when None.
+    """
+    # resolved at call time, so tests can monkeypatch OUTPUT_PATH
+    if parquet_path is None:
+        parquet_path = OUTPUT_PATH
+
+    pf = pq.ParquetFile(parquet_path)
+    # schema only, no rows read
+    empty = pf.schema_arrow.empty_table().to_pandas()
+    columns = list(empty.columns)
+    numeric_cols = set(empty.select_dtypes(include="number").columns)
+
+    column_stats, column_hashes = {}, {}
+    for c in columns:
+        col = pd.read_parquet(parquet_path, columns=[c])[c]
+        column_hashes[c] = _col_hash(col)
+        if c in numeric_cols:
+            column_stats[c] = _col_stats(col)
+        if c == "ticker":
+            tickers = int(col.nunique())
+        elif c == "trade_date":
+            date_min, date_max = str(col.min().date()), str(col.max().date())
 
     manifest = {
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "git_commit": commit,
-        "pandas": pd.__version__,
-        "numpy": np.__version__,
-        "rows": rows,
+        **provenance(),
+        "raw_inputs_sha256": hash_raw_inputs(raw_dir) if raw_dir is not None else "not tracked",
+        "rows": pf.metadata.num_rows,
         "tickers": tickers,
         "date_min": date_min,
         "date_max": date_max,
@@ -124,12 +126,23 @@ def write_manifest(dataset=None, dropped_no_fundamentals=None, output_path=None,
         "survivorship_coverage": (
             survivorship_coverage.to_dict("records") if survivorship_coverage is not None else "not tracked"
         ),
+        # What the build contains, whenever and by whichever commit it was made.
+        "content_sha256": hashlib.sha256(json.dumps(column_hashes).encode()).hexdigest(),
+        "column_hashes": column_hashes,
         "column_stats": column_stats,
     }
-    path = output_path.with_suffix(".manifest.json")
+    path = parquet_path.with_suffix(".manifest.json")
     path.write_text(json.dumps(manifest, indent=1))
     print(f"Manifest saved to: {path}")
+    if manifest["git_dirty"]:
+        print("WARNING: built from uncommitted code; the commit in the manifest does not reproduce it")
     return manifest
+
+
+def diff_columns(old, new):
+    """Columns whose content differs between two manifests, including added and removed ones."""
+    a, b = old["column_hashes"], new["column_hashes"]
+    return sorted(c for c in a.keys() | b.keys() if a.get(c) != b.get(c))
 
 
 # =============================================================================
@@ -145,29 +158,36 @@ def compute_split_dates(dataset, train_frac=0.7, val_frac=0.15):
     return train_end, val_end
 
 
-def write_split_config(dataset, train_frac=0.7, val_frac=0.15, path=None):
+def write_split_config(dataset, built_at, path=None, frozen_path=None):
     """Save the split boundaries as JSON. Consumers filter by trade_date (train: <= train_end,
     val: up to val_end, test: after it) instead of keeping three parquet copies in sync.
 
     Only reads dataset["trade_date"], so callers can pass a one-column frame.
+    built_at: the manifest's, so both files identify the same build.
+    frozen_path: JSON with fixed train_end/val_end. Without it the boundaries are fractions of the
+        calendar, so they move with every new trading day and experiments stop being comparable.
     """
     if path is None:
         path = SPLIT_CONFIG_PATH
-    train_end, val_end = compute_split_dates(dataset, train_frac, val_frac)
-    is_train = int((dataset["trade_date"] <= train_end).sum())
-    is_val = int(((dataset["trade_date"] > train_end) & (dataset["trade_date"] <= val_end)).sum())
-    is_test = int((dataset["trade_date"] > val_end).sum())
+    if frozen_path is not None:
+        frozen = json.loads(frozen_path.read_text())
+        train_end, val_end = pd.Timestamp(frozen["train_end"]), pd.Timestamp(frozen["val_end"])
+    else:
+        train_end, val_end = compute_split_dates(dataset)
+    dates = dataset["trade_date"]
+    if not dates.min() < train_end < val_end < dates.max():
+        raise ValueError(f"split {train_end.date()} / {val_end.date()} leaves an empty train, val or "
+                         f"test set: data covers {dates.min().date()} to {dates.max().date()}")
 
     config = {
-        "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "train_frac": train_frac,
-        "val_frac": val_frac,
+        "built_at": built_at,
+        "frozen": frozen_path is not None,
         "train_end": str(train_end.date()),
         "val_end": str(val_end.date()),
         "rows": {
-            "train": is_train,
-            "val": is_val,
-            "test": is_test,
+            "train": int((dates <= train_end).sum()),
+            "val": int(((dates > train_end) & (dates <= val_end)).sum()),
+            "test": int((dates > val_end).sum()),
         },
     }
     path.write_text(json.dumps(config, indent=1))
@@ -199,11 +219,6 @@ def iter_fit_windows(split_config: dict) -> list[FitWindow]:
 # DATASET VERSIONING
 # =============================================================================
 
-def _manifest_fingerprint(manifest):
-    """Manifest fields that reflect actual output content (excludes build_at/git_commit)."""
-    return {k: manifest[k] for k in ("rows", "tickers", "date_min", "date_max", "columns", "column_stats")}
-
-
 def nan_regressions(prev_manifest, manifest, threshold=2.0):
     """Columns whose NaN% rose by more than `threshold` percentage points since prev_manifest."""
     regressions = []
@@ -220,9 +235,9 @@ def nan_regressions(prev_manifest, manifest, threshold=2.0):
 
 
 def sync_dataset_version(manifest):
-    """Copy the build (parquet, manifest, split config, scalers) into the next dataset_v{N}/, so
-    an experiment can cite it by name. Skipped when the content fingerprint matches the latest
-    version."""
+    """Copy the build (parquet, manifest, split config, terminal events) into the next
+    dataset_v{N}/, so an experiment can cite it by name. Skipped when the latest version already
+    holds the same content."""
     existing = sorted(
         (int(match.group(1)), path)
         for path in OUTPUT_PATH.parent.glob("dataset_v*")
@@ -232,20 +247,33 @@ def sync_dataset_version(manifest):
 
     if latest_dir is not None:
         prev_manifest = json.loads((latest_dir / "ml_dataset.manifest.json").read_text())
-        if _manifest_fingerprint(prev_manifest) == _manifest_fingerprint(manifest):
+        prev_events = latest_dir / TERMINAL_EVENTS_PATH.name
+        if (prev_manifest.get("content_sha256") == manifest["content_sha256"]
+                and prev_events.exists() and filecmp.cmp(prev_events, TERMINAL_EVENTS_PATH, shallow=False)):
             print(f"No content change vs {latest_dir.name} -- skipping new version.")
             return
+        if "column_hashes" in prev_manifest:
+            changed = diff_columns(prev_manifest, manifest)
+            print(f"{len(changed)} column(s) changed vs {latest_dir.name}: {', '.join(changed)}")
         regressions = nan_regressions(prev_manifest, manifest)
         if regressions:
             print("WARNING: NaN% regression vs previous version:")
             for col in regressions:
                 print(f"  • {col}")
 
+    # Built under another name: a copy that dies halfway must not look like a version.
     version_dir = OUTPUT_PATH.parent / f"dataset_v{latest_n + 1}"
-    version_dir.mkdir()
-    shutil.copy2(OUTPUT_PATH, version_dir / OUTPUT_PATH.name)
-    shutil.copy2(OUTPUT_PATH.with_suffix(".manifest.json"), version_dir / "ml_dataset.manifest.json")
-    shutil.copy2(SPLIT_CONFIG_PATH, version_dir / SPLIT_CONFIG_PATH.name)
-    if SCALER_DIR.exists():
-        shutil.copytree(SCALER_DIR, version_dir / SCALER_DIR.name)
+    partial = version_dir.with_suffix(".partial")
+    partial.mkdir(exist_ok=True)
+    for src in (OUTPUT_PATH, OUTPUT_PATH.with_suffix(".manifest.json"), SPLIT_CONFIG_PATH, TERMINAL_EVENTS_PATH):
+        shutil.copy2(src, partial / src.name)
+    partial.rename(version_dir)
     print(f"Versioned snapshot saved to: {version_dir}")
+
+
+if __name__ == "__main__":
+    # python -m src.build_dataset.manifest A.manifest.json B.manifest.json
+    # Proof that a refactor changed nothing: exits 1 and lists the columns that differ.
+    changed = diff_columns(*(json.loads(open(p).read()) for p in sys.argv[1:3]))
+    print("\n".join(changed) or "identical")
+    sys.exit(1 if changed else 0)

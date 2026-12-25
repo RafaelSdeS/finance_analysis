@@ -8,18 +8,9 @@ No test previously touched this at all -- a bug here would silently route
 real API calls to the wrong collector (or the wrong tickers) rather than
 failing loudly, and the mistake would only surface downstream as a
 confusing data-shape error.
-
-Run from project root: python tests/data_collection/test_pipeline_dispatch.py
-or: pytest tests/data_collection/test_pipeline_dispatch.py -v
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
-
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config
 from src.data_collection.br import pipeline
@@ -37,11 +28,11 @@ def test_dispatches_to_bolsai_when_configured(monkeypatch) -> None:
 
 
 def test_dispatches_to_yfinance_when_configured(monkeypatch) -> None:
-    monkeypatch.setitem(config.DATA_SOURCE, "fundamentals", "yfinance")
+    monkeypatch.setitem(config.DATA_SOURCE, "dividends", "yfinance")
     monkeypatch.setattr(config, "YFINANCE_ONLY_TICKERS", set())
-    with mock.patch.object(pipeline.collectors, "collect_fundamentals") as bolsai_fn, \
-         mock.patch.object(pipeline.yf_fundamentals, "collect_fundamentals_yf") as yf_fn:
-        pipeline._collect("fundamentals", ["PETR4"], "update")
+    with mock.patch.object(pipeline.collectors, "collect_dividends") as bolsai_fn, \
+         mock.patch.object(pipeline.yf_dividends, "collect_dividends_yf") as yf_fn:
+        pipeline._collect("dividends", ["PETR4"], "update")
 
     yf_fn.assert_called_once_with(["PETR4"], "update")
     bolsai_fn.assert_not_called()
@@ -80,13 +71,11 @@ def test_dispatches_to_cvm_when_configured(monkeypatch) -> None:
     monkeypatch.setitem(config.DATA_SOURCE, "fundamentals", "cvm")
     monkeypatch.setattr(config, "YFINANCE_ONLY_TICKERS", set())
     with mock.patch.object(pipeline.cvm_ratios, "collect_fundamentals_cvm") as cvm_fn, \
-         mock.patch.object(pipeline.collectors, "collect_fundamentals") as bolsai_fn, \
-         mock.patch.object(pipeline.yf_fundamentals, "collect_fundamentals_yf") as yf_fn:
+         mock.patch.object(pipeline.collectors, "collect_fundamentals") as bolsai_fn:
         pipeline._collect("fundamentals", ["PETR4"], "update")
 
     cvm_fn.assert_called_once_with(["PETR4"], "update")
     bolsai_fn.assert_not_called()
-    yf_fn.assert_not_called()
 
 
 def test_default_fundamentals_source_is_never_the_broken_yfinance_path() -> None:
@@ -110,7 +99,3 @@ def test_full_scale_honors_data_source_same_as_update(monkeypatch) -> None:
 
     cvm_fn.assert_called_once_with(["PETR4"], "full_scale")
     bolsai_fn.assert_not_called()
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

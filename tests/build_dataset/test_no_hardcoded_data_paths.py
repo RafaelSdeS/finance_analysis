@@ -5,16 +5,11 @@ Guards the path-consolidation invariant (docs/archive/DATA_COLLECTION_REORGANIZA
 S15): raw/processed data locations must be imported from config.py/paths.py, never
 retyped as a literal -- that drift is what made the 2026-08 data/raw/br/ move touch
 10 files instead of 2.
-
-Usage:
-    python tests/build_dataset/test_no_hardcoded_data_paths.py
 """
 
 import re
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED = {
@@ -48,7 +43,3 @@ def test_no_hardcoded_data_paths():
         "config.py/paths.py -- import the constant instead:\n" + "\n".join(violations)
     )
     print("OK: no hardcoded data/raw or data/processed paths outside config.py/paths.py")
-
-
-if __name__ == "__main__":
-    test_no_hardcoded_data_paths()

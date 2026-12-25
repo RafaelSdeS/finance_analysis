@@ -1,5 +1,8 @@
 # BR Data Reconstruction Plan
 
+> **Archived 2026-12-25:** the BR data was rebuilt. What is still open moved to `docs/NEXT_STEPS.md`; the unticked boxes below
+> are the original text and are not maintained.
+
 Spec-driven rebuild of `data/raw/br/` after the 2026-08-23 recollection (`3f58753`)
 regressed the universe from 1,328 to 383 price files.
 

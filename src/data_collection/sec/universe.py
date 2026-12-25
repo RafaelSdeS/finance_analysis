@@ -16,6 +16,7 @@ from datetime import date
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from . import http
 
 log = logging.getLogger("sec")
@@ -76,8 +77,7 @@ def fetch_quarter(year: int, q: int) -> pd.DataFrame | None:
         return None
     df = parse_master_idx(resp.text)
     df["quarter"] = f"{year}Q{q}"
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(cache, index=False)
+    write_parquet(df, cache)
     return df
 
 
@@ -94,8 +94,7 @@ def build_filings(progress: bool = True) -> pd.DataFrame:
             log.info("sec universe: %d/%d quarters done (%dQ%d) — %d qualifying filings so far",
                       i + 1, len(quarters), year, q, sum(len(f) for f in frames))
     result = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-    config.US_SEC_DIR.mkdir(parents=True, exist_ok=True)
-    result.to_parquet(FILINGS_PATH, index=False)
+    write_parquet(result, FILINGS_PATH)
     return result
 
 
@@ -110,8 +109,7 @@ def build_roster(filings: pd.DataFrame | None = None) -> pd.DataFrame:
     roster = (f.groupby(["cik", "year"])
                 .agg(company_name=("company_name", "last"), n_filings=("form_type", "size"))
                 .reset_index())
-    config.US_SEC_DIR.mkdir(parents=True, exist_ok=True)
-    roster.to_parquet(ROSTER_PATH, index=False)
+    write_parquet(roster, ROSTER_PATH)
     return roster
 
 

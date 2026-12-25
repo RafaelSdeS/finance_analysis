@@ -1,15 +1,18 @@
 # Próximos passos
 
-Lista única do que está em aberto, em ordem de prioridade. Escrita em 2026-12-23, no fim da arrumação do repositório
-(`archive/REPO_OVERHAUL_PLAN.md`). Ao terminar um item, marque aqui e no plano que ele cita.
+Lista única do que está em aberto, em ordem de prioridade. Atualizada em 2026-12-25, no fim da revisão de manutenibilidade
+(`archive/MAINTAINABILITY_PLAN.md`). Os outros docs explicam; o que falta fazer está só aqui.
 
 ## Onde estamos
 
-- **Código:** arrumado, em `main`, com CI verde. O CI roda sem dados.
+- **Código:** revisado em 2026-12-25. Todo build, backtest e coleta grava de que commit, versões e entradas veio.
 - **Dados BR:** preços até 2026-12-22 e fundamentos até 2026-09-30. O dataset começa em 2010 e tem 1.589.359 linhas, 172
   colunas e 564 tickers.
-- **Pesquisa:** não há alpha demonstrado. Rank-IC 0,033 (t 1,4). De jun/2012 a dez/2026 o alpha rende 6,7% ao ano e o
-  equal-weight 6,3%, os dois abaixo do CDI. Todo número anterior a 2026-12-23 tem lookahead e não vale.
+- **Pesquisa:** não há alpha. Com os labels e os dados corrigidos, o rank-IC é -0,03 (t -1,1); os 0,033 de antes eram lookahead.
+  De jun/2012 a dez/2026 o alpha rende 6,9% ao ano, o equal-weight 6,3%, o BOVA11 8,1% e o CDI 9,9%. O otimizador perde de todos
+  (de -2,3% a 4,6%). Todo número anterior a 2026-12-25 não vale.
+- **Ruído:** mudar duas colunas de um só ticker (PDGR3) levou o alpha de 7,5% para 6,9% ao ano. Diferenças desse tamanho não
+  dizem nada.
 - **Testes com dados:** 12 falham, todos por defeitos dos dados (tabela no fim).
 
 ## 1. Preços fora de escala (fazer primeiro)
@@ -24,6 +27,8 @@ precisa ser confirmada.
       HBTS5, LUXM4, PCAR3, RCSL3, RNEW3, SYNE3, USIM6.
 - [ ] **Quatro saltos no top 50 sem segunda fonte no disco:** B3SA3 2011-05-09, CIEL3 2011-05-30, ENBR3 2012-04-11 e LAME4
       2021-07-19. Procurar o fato relevante de cada um antes de mexer: pode ser split, reorganização ou erro.
+- [ ] **MMAQ3, MMAQ4 e GSHP3** pagam mais de 200% ao ano em `div_yield_12m`. Em MMAQ3 o preço é cerca de R$ 3 e o dividendo, R$ 670 por
+      ação: é o preço que parece estar na base errada.
 - [ ] **RAIZ4** vai de R$ 0,30 para R$ 10,83 em 2026-11-03, com o mesmo volume. Não achei grupamento anunciado. Fora do top 50.
 
 **Como conferir:** os arquivos originais do BolsAI estão no commit `5534a97` (`data/raw/prices`). O script
@@ -44,10 +49,10 @@ Afeta `market_cap`, `pvp`, `pl`, `vpa` e `turnover_ratio`. É a causa provável 
 
 ## 3. Voltar ao alpha
 
-Só depois do item 1. O plano é a Fase V de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
+Só depois do item 1. O plano é a Fase V de `PORTFOLIO_IMPROVEMENT_PLAN.md`. Hoje não há sinal a refinar: a pergunta é se existe algum.
 
-- [ ] Congelar as datas antes de pré-registrar. O piso em 2010 moveu as janelas: o treino vai até 2021-11-25 e a validação até
-      2024-06-11, e cada build recalcula os dois. O período de teste antigo (2022 em diante) já foi visto muitas vezes.
+- [x] Datas congeladas em `src/build_dataset/frozen_split.json`: treino até 2021-11-25 e validação até 2024-06-11. O período de
+      teste já foi visto muitas vezes; tratar como tal.
 - [ ] Rever os parâmetros `top_frac` 0,60 e `hold_frac` 0,75: foram escolhidos no universo com lookahead.
 - [ ] Se nada passar, vale a saída já aceita: usar equal-weight ou BOVA11 e deixar isto como pesquisa.
 
@@ -60,13 +65,24 @@ Só depois do item 1. O plano é a Fase V de `PORTFOLIO_IMPROVEMENT_PLAN.md`.
 - [ ] Oito mortos sem desfecho: AESB3, CSRN3, CSRN5, CSRN6, MEND5, MEND6, VSPT3, YBRA4.
 - [ ] Preço recente sem fundamento: KROT3, REAG3, TBLE3.
 - [ ] SMLE3 e SMLS3 têm a mesma série de preços. Pôr uma delas em quarentena.
-- [ ] P4b do `BR_DATA_RECONSTRUCTION_PLAN.md`: dividendos da CVM para deslistados. Grátis, cerca de 80 linhas.
+- [ ] P4b do `archive/BR_DATA_RECONSTRUCTION_PLAN.md`: dividendos da CVM para deslistados. Grátis, cerca de 80 linhas.
+- [ ] Colheita de CNPJs do BolsAI (P4 do mesmo plano), que destrava fundamentos e dividendos de cerca de 700 deslistados. **Paga.**
+- [ ] Balanços de 2026: rodar a coleta depois de março de 2027, quando os relatórios anuais já tiverem sido entregues.
+- [ ] Os valores dos fundamentos podem ser os da última reapresentação, não os do primeiro envio. A CVM guarda todas as versões.
+- [ ] Gravar no manifest do BR a cobertura por ano (`survivorship_coverage`), como o US já faz.
 
 ## 5. Dados US
 
+- [ ] **Antes de recoletar:** o merge usa a última linha *publicada*, não o último período fiscal, e uma reapresentação antiga faz o
+      ticker voltar no tempo. `test_us_final_dataset.py` (`_REFERENCE_DATE_REGRESSION`) descreve a correção.
+- [ ] **Antes de recoletar:** lotes com colunas diferentes podem quebrar a escrita do parquet (`load_fundamentals`). Inferido, não
+      reproduzido.
 - [ ] Recoletar do zero: não há nada no disco. O bug do iene lido como dólar já está corrigido.
 - [ ] Antes do build, decidir se o ROIC desconta imposto (o BR usa 34%, o US usa 0).
-- [ ] Build completo, que nunca rodou até o fim: `US_DATASET_BUILD_PLAN.md`.
+- [ ] Build completo, que nunca rodou até o fim: `US_DATASET_BUILD_PLAN.md`. Esperar perto de 2.960 tickers e 15,4 milhões de linhas.
+- [ ] Medir quantas datas de publicação são reais e quantas são estimadas, como já se mede no BR.
+- [ ] Se fizer falta: EBITDA (falta a depreciação no `CONCEPT_MAP`), renomeações de tickers, universo líquido point-in-time, snapshots
+      versionados e `^GSPC` antes de 1993.
 
 ## 6. Dependências
 
@@ -78,10 +94,9 @@ Uma por vez, cada uma comparada coluna a coluna com o dataset anterior.
 
 ## 7. Código, sem pressa
 
-- [ ] Cinco funções com mais de 100 linhas: `run_alpha_diagnostic.main`, `cagr_handler.main`, `collect_prices_yf`,
-      `repair_unadjusted_splits` e `build_company_fundamentals`.
-- [ ] 84 arquivos ainda usam `sys.path.insert`. Tirar quando o arquivo for editado.
-- [ ] `/graphify . --update` para a parte dos docs no grafo. O código já está atualizado.
+- [ ] `div_value_12m` soma proventos de antes e de depois de um split sem converter a base, por até 12 meses. Pequeno, mas entra no
+      `div_yield_12m`.
+- [ ] `/graphify . --update` para atualizar o grafo, que é anterior a esta revisão.
 
 ## Precisa do seu ok antes
 
@@ -91,10 +106,10 @@ deve ser reescrito: ele guarda os preços dos deslistados.
 ## Pode apagar quando quiser
 
 - `~/backups/golden` (4,5 GB): datasets antigos, usados só nas comparações.
-- `data/processed/dataset_v1` a `v4`: snapshots de builds anteriores, cerca de 600 MB cada. O `v5` é o atual.
 
 **Não apague** `~/backups/finance_br_raw_2026-12-23.tar.gz`, que é a única cópia dos dados brutos atuais fora do repositório, nem
-`~/backups/checks_2026-12-23/`, com os scripts de conferência.
+`~/backups/checks_2026-12-23/`, com os scripts de conferência. Os dois `finance_br_*_2026-12-25.tar.gz` guardam os dividendos e
+fundamentos de antes dos reparos.
 
 ## Os 12 testes que falham com dados
 

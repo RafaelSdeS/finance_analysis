@@ -1,25 +1,22 @@
 """
-visualize_portfolio.py -- interactive dashboard of the alpha-sort strategy: equity curve vs.
-baselines, drawdown, weights over time and turnover.
+visualize_portfolio.py -- interactive dashboard of a saved alpha-sort run: equity curve vs.
+baselines, drawdown, weights over time and turnover. No retraining.
 
-run_alpha_diagnostic.py saves one automatically. Run this directly to redraw with other
-parameters.
+run_alpha_diagnostic.py saves one automatically.
 
-Run: python -m src.portfolio.visualize_portfolio [--top-n 50] [--horizon-td 252]
-    [--top-frac 0.6] [--hold-frac 0.75] [--top-holdings 15]
+Run: python -m src.portfolio.visualize_portfolio [--run PATH] [--top-holdings 15]
+(default --run: the latest saved run)
 """
 
 import argparse
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from src.portfolio import alpha
-from src.portfolio.backtest import equal_weight_fn, make_alpha_weighted_fn, run_backtest
-from src.portfolio.panel import load_panel, reference_curves
+from src.portfolio import artifacts
+from src.portfolio.panel import reference_curves
 
 REPORT_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "reports"
 
@@ -73,50 +70,23 @@ def build_dashboard(alpha_curve: pd.Series, alpha_log: pd.DataFrame, eq_curve: p
     return fig
 
 
-def save_dashboard(fig: go.Figure, tag: str = "") -> Path:
-    """Timestamped, non-overwriting save -- each training run keeps its own
-    dashboard on disk instead of clobbering the last one."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    suffix = f"_{tag}" if tag else ""
-    path = REPORT_DIR / f"portfolio_dashboard_{stamp}{suffix}.html"
+def main(run: str | None = None, top_holdings: int = 15) -> Path:
+    """Write the dashboard, named after the run it shows, and return its path."""
+    path = Path(run) if run else artifacts.latest_run()
+    saved = artifacts.load_run(path)
+    cdi = saved["cdi_series"].rename("cdi").rename_axis("trade_date").reset_index()
+    bova_curve, cdi_only_curve = reference_curves(saved["alpha_curve"].index, cdi)
+    fig = build_dashboard(saved["alpha_curve"], saved["alpha_log"], saved["eq_curve"], bova_curve, cdi_only_curve,
+                           saved["config"]["top_frac"], saved["config"]["hold_frac"], top_holdings)
+    out = REPORT_DIR / f"portfolio_dashboard_{path.name}.html"
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    fig.write_html(path)
-    return path
-
-
-def main(top_n: int = 50, horizon_td: int = 252, top_frac: float = 0.6,
-         hold_frac: float = 0.75, top_holdings: int = 15):
-    df, membership, reb_dates = load_panel(top_n, horizon_td)
-    print(f"Walk-forward training/prediction across {len(reb_dates)} rebalance dates...")
-    preds = alpha.walk_forward_predict(df, reb_dates, horizon_td=horizon_td)
-    preds_by_date = {d: g.set_index("ticker")["alpha"].to_dict() for d, g in preds.groupby("date")}
-    alpha_fn = make_alpha_weighted_fn(preds_by_date, top_frac=top_frac, hold_frac=hold_frac)
-
-    prices = df[["ticker", "trade_date", "adj_close"]]
-    cdi = df[["trade_date", "cdi"]].drop_duplicates().sort_values("trade_date")
-
-    print("Running alpha-sort and equal-weight baseline...")
-    alpha_curve, alpha_log = run_backtest(prices, cdi, membership, alpha_fn)
-    eq_curve, _ = run_backtest(prices, cdi, membership, equal_weight_fn)
-
-    print("Loading BOVA11 / 100% CDI baselines...")
-    bova_curve, cdi_only_curve = reference_curves(alpha_curve.index, cdi)
-
-    print("Building dashboard...")
-    fig = build_dashboard(alpha_curve, alpha_log, eq_curve, bova_curve, cdi_only_curve,
-                           top_frac, hold_frac, top_holdings)
-    path = save_dashboard(fig, tag="manual")
-    print(f"Wrote {path}")
-    fig.show()
+    fig.write_html(out)
+    print(f"Dashboard saved to {out}")
+    return out
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--top-n", type=int, default=50)
-    parser.add_argument("--horizon-td", type=int, default=252)
-    parser.add_argument("--top-frac", type=float, default=0.6)
-    parser.add_argument("--hold-frac", type=float, default=0.75)
+    parser.add_argument("--run", help="run directory (default: most recent)")
     parser.add_argument("--top-holdings", type=int, default=15, help="how many tickers to show individually")
-    args = parser.parse_args()
-    main(top_n=args.top_n, horizon_td=args.horizon_td, top_frac=args.top_frac,
-         hold_frac=args.hold_frac, top_holdings=args.top_holdings)
+    main(**vars(parser.parse_args()))

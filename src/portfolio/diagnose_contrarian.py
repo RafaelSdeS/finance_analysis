@@ -23,6 +23,7 @@ def main(top_n: int = 50, window: str = "full"):
     cols = ["ticker", "trade_date", "traded_amount", "reference_date", "pl", "selic",
             "earnings_yield", "earnings_yield_vs_selic", "net_income", "market_cap"]
     df = pd.read_parquet(OUTPUT_PATH, columns=cols)
+    contrarian.add_smoothed_earnings_yield(df)
 
     if truncate_end is not None:
         df = df[df["trade_date"] <= truncate_end]
@@ -35,9 +36,6 @@ def main(top_n: int = 50, window: str = "full"):
     membership = universe.liquid_universe(df[["ticker", "trade_date", "traded_amount"]], top_n=top_n)
     df = universe.restrict_to_universe(df, membership)
     reb_dates = universe.rebalance_dates(membership)
-
-    print("Computing smoothed (multi-year) earnings yield...")
-    df = contrarian.add_smoothed_earnings_yield(df)
 
     exposure_raw = pd.Series(contrarian.equity_exposure(df, reb_dates, col=contrarian.SIGNAL_COL)).sort_index()
     exposure_smoothed = pd.Series(

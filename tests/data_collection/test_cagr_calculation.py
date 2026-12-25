@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "build_data
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from test_utils import print_header  # noqa: E402
 
-from cagr_handler import fill_cagr_columns, get_cagr_statistics
+from cagr_handler import fill_cagr_columns
 
 FUND_DIR = "data/raw/br/fundamentals"
 
@@ -190,31 +190,6 @@ def main():
     )
     print(f"  OK: no fabricated CAGR on negative-base, Bolsai-null quarters "
           f"({calc_only.sum()} such quarters found)")
-
-
-    # ── Statistics ────────────────────────────────────────────────────────────
-    stats = get_cagr_statistics(df)
-
-    print()
-    print_header("STATISTICS")
-    
-    if "earnings_sanity" in stats:
-        s = stats["earnings_sanity"]
-        print(f"\nEarnings CAGR (final):")
-        print(f"  Count: {s['count']}")
-        print(f"  Mean: {s['mean']:.2f}%")
-        print(f"  Median: {s['median']:.2f}%")
-        print(f"  Range: {s['min']:.2f}% → {s['max']:.2f}%")
-        print(f"  Extreme outliers: {s['outliers_gt_100'] + s['outliers_lt_neg_100']}")
-    
-    if "revenue_sanity" in stats:
-        s = stats["revenue_sanity"]
-        print(f"\nRevenue CAGR (final):")
-        print(f"  Count: {s['count']}")
-        print(f"  Mean: {s['mean']:.2f}%")
-        print(f"  Median: {s['median']:.2f}%")
-        print(f"  Range: {s['min']:.2f}% → {s['max']:.2f}%")
-        print(f"  Extreme outliers: {s['outliers_gt_100']}")
 
     # ── Full table ────────────────────────────────────────────────────────────
     pd.set_option("display.float_format", "{:.2f}".format)

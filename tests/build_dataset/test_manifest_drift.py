@@ -2,7 +2,7 @@
 #
 # Catches "the rebuild silently got worse": diffs the current processed
 # manifest(s) against the latest dataset_v{N} snapshot. See
-# docs/DATA_INTEGRITY_TEST_PLAN.md P0-a.
+# docs/archive/DATA_INTEGRITY_TEST_PLAN.md P0-a.
 #
 # Deliberately does NOT use manifest.nan_regressions() as a whole-panel gate.
 # Calibrated 2026-08-16 against real dataset_v1 -> dataset_v2 (both

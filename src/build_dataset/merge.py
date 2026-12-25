@@ -4,6 +4,7 @@ macro series, and dividends into one daily panel."""
 import numpy as np
 import pandas as pd
 
+from .console import banner
 from .features import rescale_price_linear_ratios
 from .paths import CVM_CROSSWALK_PATH, MACRO_DIR
 from .quality_filters import _statutory_available_date
@@ -38,10 +39,7 @@ def merge_prices_and_fundamentals(prices, fundamentals):
     One grouped merge_asof rather than a loop: collecting one frame per ticker and
     concatenating them runs out of memory at US scale."""
 
-    print()
-    print("=" * 80)
-    print("MERGING PRICES + FUNDAMENTALS")
-    print("=" * 80)
+    banner("MERGING PRICES + FUNDAMENTALS")
 
     # attach_filing_dates() normally sets this; the US build and some tests skip it.
     if "fundamentals_available_date" not in fundamentals.columns:
@@ -118,10 +116,7 @@ def merge_company_info(df, company_info, dataset_end=None):
     this ticker trade recently?", and a batch of names delisted in 2015 would take 2015 as now
     and mark them all ATIVO. Defaults to df's own max, correct only when df is everything."""
 
-    print()
-    print("=" * 80)
-    print("ADDING COMPANY INFO")
-    print("=" * 80)
+    banner("ADDING COMPANY INFO")
 
     if dataset_end is None:
         dataset_end = df["trade_date"].max()
@@ -213,10 +208,7 @@ def merge_company_info(df, company_info, dataset_end=None):
 
 def merge_macro(dataset):
 
-    print()
-    print("=" * 80)
-    print("ADDING MACRO SERIES")
-    print("=" * 80)
+    banner("ADDING MACRO SERIES")
 
     # Macro is ticker-independent, so join the small series first and merge once into the big
     # dataset. Outer join + ffill: chaining merge_asof would drop every publication date that
@@ -262,10 +254,7 @@ def merge_macro(dataset):
 
 def merge_dividends(dataset, dividends):
 
-    print()
-    print("=" * 80)
-    print("MERGING DIVIDENDS")
-    print("=" * 80)
+    banner("MERGING DIVIDENDS")
 
     merged_dfs = []
     count = 0

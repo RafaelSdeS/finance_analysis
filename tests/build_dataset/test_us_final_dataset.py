@@ -1,4 +1,4 @@
-"""US golden gate -- the D6 gap from docs/DATA_INTEGRITY_TEST_PLAN.md, closed
+"""US golden gate -- the D6 gap from docs/archive/DATA_INTEGRITY_TEST_PLAN.md, closed
 2026-08-23.
 
 Until this file, `data/processed/us_ml_dataset.parquet` (5.5 GB, 2,903

@@ -13,16 +13,11 @@ escape hatch for resuming an interrupted first-time backfill -- added after
 watching a real restarted run spend over an hour re-fetching ~2,090 tickers
 already on disk from an earlier interrupted attempt, with zero new tickers
 added in that time.
-
-Usage: python tests/data_collection/test_prices_yf_skip_existing.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -75,8 +70,3 @@ def test_skip_existing_false_still_refetches_everything_by_default():
 
         assert fetched == ["AAPL", "MSFT"], f"default must still re-fetch AAPL despite existing file, got {fetched}"
     print("OK: skip_existing defaults to False, preserving the always-refetch design for --mode update")
-
-
-if __name__ == "__main__":
-    test_skip_existing_true_skips_tickers_already_on_disk()
-    test_skip_existing_false_still_refetches_everything_by_default()

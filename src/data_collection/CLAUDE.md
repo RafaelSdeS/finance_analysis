@@ -7,7 +7,7 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 
 `br/pipeline.py` is the only definition of what a BR collection runs, in this order; `refresh.py` reuses it:
 
-`filing_dates → macro → company_info → sectors → corporate_events → prices → delisted → fundamentals → dividends`
+`filing_dates → macro → company_info → corporate_events → prices → delisted → fundamentals → dividends`
 
 - `filing_dates` must be fresh. A quarter without a real filing date falls back to the legal deadline, which is
   lookahead for a late filer.
@@ -22,7 +22,8 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 | Module | Purpose |
 |---|---|
 | `config.py` | paths, tickers, series ids, `DATA_SOURCE`, `setup_logging()` |
-| `checkpoint.py`, `storage.py` | resume state and skip list; idempotent merge-validate-write |
+| `checkpoint.py`, `storage.py` | resume state and skip list; idempotent merge-validate-write, always through a temporary file |
+| `runlog.py` | one line per run in `data/raw/<market>/collections.jsonl`: commit, versions, stages and every ERROR |
 | `validate.py` | schema and range gates, called at write time |
 | `ratios.py` | `compute_ratios()` and `FUND_FULL_COLS`, shared by every fundamentals source |
 | `br/collect_delisted.py`, `br/collectors.py` | dead tickers' prices; the BolsAI collectors |
@@ -34,7 +35,13 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 
 - **Never use yfinance for BR fundamentals.** Levels are wrong, and for VALE3 and PETR4 it serves the ADR's dollar figures
   labelled as BRL.
-- CVM flows are converted to trailing 12 months for every ticker.
+- CVM flows are converted to trailing 12 months for every ticker. Quarters are derived within the company's own fiscal year:
+  16 tickers (CSAN3, SMTO3, RAIZ4, AGRO3...) don't close in December. After a change of year-end the value is NaN until four
+  consecutive quarters exist.
+- CVM years are cached, but this year's and last year's files are always downloaded again: annual reports for 2026 arrive in
+  February and March 2027.
+- A CVM or SEC download returns `None` only for a 404. When the retries run out it raises, so an outage never looks like
+  "not published".
 - CVM's crosswalk has no ticker codes before 2018 and lists codes as of each filing, so a renamed ticker vanishes from
   later years. Rescanning years will not find it.
 - CVM's company registry has duplicate rows per CNPJ. Keep the active or latest one, don't just deduplicate.
@@ -47,12 +54,14 @@ package root. Vendor details (endpoints, limits, known errors): `docs/DATA_VENDO
 
 ## yfinance gotchas
 
-- A new dividend or split rewrites all earlier `adj_close`, so that ticker needs a full refetch, not a tail.
+- A new dividend or split rewrites all earlier `adj_close`. A tail fetch goes back 30 days: if the `adj_close` stored for those
+  days differs, that ticker is fetched again in full. An event published more than 30 days late needs `refresh --full`.
+- Yahoo's dividends come divided by every later split. `value_per_share` is stored as paid at the time.
 - Yahoo's prices **and volume** come split-adjusted. `close`, `volume` and `traded_amount` are stored as traded at the time;
   only `adj_*` and `volume_adjusted` are on today's basis.
 - An empty response without an exception is retried. It does not prove there is no coverage.
 - Today's bar is dropped while the market is open. OHLC values outside the low-high bracket are repaired.
-- More than 4 workers triggered HTTP 429.
+- More than 4 workers triggered HTTP 429 (Yahoo throttles by volume, so slowing down is the only fix).
 
 ## US (SEC) gotchas
 

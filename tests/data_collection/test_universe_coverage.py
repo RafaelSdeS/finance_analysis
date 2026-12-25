@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Whole-universe coverage floors for data/raw/br/ -- pins DEFECT-2, DEFECT-3,
-and DEFECT-4 (docs/BR_DATA_RECONSTRUCTION_PLAN.md §2), found auditing the
+and DEFECT-4 (docs/archive/BR_DATA_RECONSTRUCTION_PLAN.md §2), found auditing the
 2026-08-23 recollection that regressed BR prices from 1,328 to 383 files
 and fundamentals from 612 to 382, with zero test catching either drop.
 
@@ -12,18 +12,11 @@ NO_YF_COVERAGE (S2): tickers CVM marks ATIVO but yfinance has never served
 rename is recoverable via ticker_continuity.json instead). Populate by hand
 after collect_delisted.py confirms yfinance truly has no coverage; an entry
 here is a documented, deliberate gap, not a silent one.
-
-Run from project root: python tests/data_collection/test_universe_coverage.py
-or: pytest tests/data_collection/test_universe_coverage.py -v
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config
 
@@ -128,7 +121,3 @@ def test_no_silent_universe_collapse():
     assert n_prices >= MIN_PRICE_FILES, f"prices: {n_prices} files, floor is {MIN_PRICE_FILES}"
     assert n_fund >= MIN_FUNDAMENTALS_FILES, f"fundamentals: {n_fund} files, floor is {MIN_FUNDAMENTALS_FILES}"
     assert n_div >= MIN_DIVIDENDS_FILES, f"dividends: {n_div} files, floor is {MIN_DIVIDENDS_FILES}"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

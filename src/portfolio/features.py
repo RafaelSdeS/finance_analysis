@@ -68,15 +68,11 @@ _NUMERIC_GROUPS = [
     PRICE_TECH, MOMENTUM, PERCENTILES, ZHIST, DIVIDENDS, MACRO, INFO_AGE_FLAGS,
 ]
 
-SECTOR = "sector"
 
-
-def feature_columns(include_sector: bool = False) -> list[str]:
-    """The keep-list: 120 numeric features, +1 (`sector`) if include_sector.
+def feature_columns() -> list[str]:
+    """The keep-list: 118 numeric features. `sector` is out: a static join of today's value.
     Stable order across calls -- needed for reproducible model input."""
     cols = [c for group in _NUMERIC_GROUPS for c in group]
     tainted = set(cols) & set(LOOKAHEAD_TAINTED_COLS)
     assert not tainted, f"lookahead-tainted column(s) leaked into the keep-list: {tainted}"
-    if include_sector:
-        cols = cols + [SECTOR]
     return cols

@@ -7,20 +7,14 @@ test), on a 2-ticker synthetic panel with a forced universe exit (proposal
 cdi=0 throughout (isolates equity/turnover mechanics); cdi_curve's own cash
 compounding is checked separately and directly below.
 
-Fast group (synthetic only). Run: python tests/portfolio/test_backtest.py
+Fast group (synthetic only).
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from src.portfolio.backtest import (  # noqa: E402
+from src.portfolio.backtest import (
     buy_and_hold_curve, cdi_curve, equal_weight_fn, run_backtest,
 )
 
@@ -147,7 +141,3 @@ def test_buy_and_hold_curve():
     expected = 3.0 * prices / prices.iloc[0]
     ok = np.allclose(curve.to_numpy(), expected.to_numpy())
     assert ok, "buy_and_hold_curve matches direct normalization"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

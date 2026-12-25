@@ -17,6 +17,8 @@ import gc
 import os
 import resource
 
+from .console import banner
+
 # Left for the rest of the machine: enough for an editor, browser and language server.
 DEFAULT_RESERVE_GB = 4.0
 
@@ -151,10 +153,7 @@ def report(label, bytes_per_ticker, baseline_bytes=0, n_tickers=None):
     cap = apply_limit(budget)
     peak = (baseline_bytes + chunk * bytes_per_ticker) / GB
 
-    print()
-    print("=" * 80)
-    print(f"MEMORY BUDGET ({label})")
-    print("=" * 80)
+    banner(f"MEMORY BUDGET ({label})")
     print(f"Available:   {available_gb():.1f} GiB")
     print(f"Budget:      {budget:.1f} GiB  (reserved for the rest of the machine: "
           f"{os.environ.get(ENV_RESERVE, DEFAULT_RESERVE_GB)} GiB — "
@@ -179,47 +178,3 @@ def report(label, bytes_per_ticker, baseline_bytes=0, n_tickers=None):
             f"or drop the ceiling with {ENV_NO_LIMIT}=1 (risks a kernel OOM kill)."
         )
     return chunk
-
-
-def demo():
-    """Self-check: the knobs actually move the numbers, and the clamps hold."""
-    assert available_gb() > 0
-
-    os.environ[ENV_BUDGET] = "8"
-    assert abs(budget_gb() - 8.0) < 1e-9
-    # 8 GiB / 20MB per ticker = ~429, inside [25, 500]
-    assert chunk_size_for(US_BYTES_PER_TICKER) == int(8 * GB // US_BYTES_PER_TICKER)
-    # A tiny budget clamps up to MIN_CHUNK rather than producing a 1-ticker row group
-    os.environ[ENV_BUDGET] = "0.1"
-    assert chunk_size_for(US_BYTES_PER_TICKER) == MIN_CHUNK
-    # A huge budget clamps down to MAX_CHUNK
-    os.environ[ENV_BUDGET] = "1000"
-    assert chunk_size_for(BR_BYTES_PER_TICKER) == MAX_CHUNK
-    del os.environ[ENV_BUDGET]
-
-    # Reserve is honoured
-    os.environ[ENV_RESERVE] = "0"
-    unreserved = budget_gb()
-    os.environ[ENV_RESERVE] = "2"
-    assert budget_gb() < unreserved
-    del os.environ[ENV_RESERVE]
-
-    # baseline_bytes comes off the top: the same budget buys strictly fewer tickers
-    free = chunk_size_for(BR_BYTES_PER_TICKER, budget=4.0)
-    withbase = chunk_size_for(BR_BYTES_PER_TICKER, budget=4.0, baseline_bytes=BR_BASELINE_BYTES)
-    assert withbase < free, (free, withbase)
-    assert withbase == int((4.0 * GB - BR_BASELINE_BYTES) // BR_BYTES_PER_TICKER)
-
-    # projected peak must stay under the cap apply_limit() installs for the same budget
-    for budget in (2.0, 4.0, 6.0, 8.0):
-        chunk = chunk_size_for(BR_BYTES_PER_TICKER, budget, BR_BASELINE_BYTES)
-        peak = (BR_BASELINE_BYTES + chunk * BR_BYTES_PER_TICKER) / GB
-        # MIN_CHUNK can force an overrun on a tiny budget; report() raises on that
-        if chunk > MIN_CHUNK:
-            assert peak <= budget * 1.25, (budget, chunk, peak)
-
-    print("memory.py self-check OK")
-
-
-if __name__ == "__main__":
-    demo()

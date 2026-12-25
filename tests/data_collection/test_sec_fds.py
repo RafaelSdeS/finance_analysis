@@ -7,15 +7,9 @@ structure (values match exactly) -- this same case was independently
 verified against LIVE EDGAR data (2026-07-28): TOTAL-ASSETS 13,873 *
 MULTIPLIER 1,000,000 = $13.873B, reconciling to Coca-Cola's published 1994
 10-K. This test pins that result so it can't silently regress.
-
-Usage: python tests/data_collection/test_sec_fds.py
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -590,30 +584,3 @@ def test_build_cik_history_attaches_shares_outstanding_from_cover_page():
     assert result.iloc[0]["shares_outstanding"] == 119_891_418.0
     assert result.iloc[0]["shares_outstanding_asof"] == pd.Timestamp("1997-03-01")
     print("OK: build_cik_history attaches a cover-page shares_outstanding onto its own exhibit row")
-
-
-if __name__ == "__main__":
-    test_parse_fds_extracts_tags()
-    test_parse_fds_empty_when_absent()
-    test_parse_fds_finds_every_bundled_exhibit()
-    test_extract_line_items_reconciles_to_published_figures()
-    test_extract_and_compute_returns_one_result_per_exhibit()
-    test_non_article_5_not_silently_mapped()
-    test_zero_multiplier_defaults_to_one()
-    test_quarterly_period_type_is_mapped_with_period_months()
-    test_fiscal_year_end_never_used_as_a_quarterly_exhibits_own_period_end()
-    test_to_number_parses_parenthesized_negatives()
-    test_extract_line_items_equity_survives_a_parenthesized_negative_component()
-    test_missing_multiplier_borrows_from_sibling_exhibit()
-    test_missing_multiplier_left_flagged_when_no_sibling_available()
-    test_missing_multiplier_rejects_implausible_borrow()
-    test_fill_missing_multipliers_canonical_reference_ignores_malformed_total_assets()
-    test_infer_multiplier_from_trusted_tiers_never_touches_a_row_already_resolved_to_canonical_one()
-    test_infer_multiplier_from_trusted_tiers_resolves_real_aeo_shape()
-    test_infer_multiplier_from_trusted_tiers_rejects_no_close_candidate()
-    test_infer_multiplier_from_trusted_tiers_respects_max_gap_days()
-    test_build_cik_history_skips_post_ex27_era_filings()
-    test_build_cik_history_drops_unparseable_period_end_instead_of_merging()
-    test_measure_prevalence_handles_list_return_from_parse_fds()
-    test_build_cik_history_produces_discrete_quarters_end_to_end()
-    test_build_cik_history_attaches_shares_outstanding_from_cover_page()

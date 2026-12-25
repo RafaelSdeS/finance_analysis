@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
 """
 Walk-forward split boundary computation (compute_split_dates).
-
-Run from project root: python tests/build_dataset/test_split_config.py
-or: pytest tests/build_dataset/test_split_config.py -v
 """
 
-import sys
-from pathlib import Path
+import json
 
 import pandas as pd
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset.manifest import compute_split_dates, iter_fit_windows
+from src.build_dataset.manifest import compute_split_dates, iter_fit_windows, write_split_config
 
 
 def test_split_is_time_ordered_no_overlap() -> None:
@@ -57,5 +51,21 @@ def test_iter_fit_windows_resolves_todays_config_to_one_expanding_window() -> No
     assert windows[0].fit_end == pd.Timestamp("2018-07-30")
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+def test_frozen_split_does_not_move_when_dates_are_added(tmp_path) -> None:
+    frozen = tmp_path / "frozen.json"
+    frozen.write_text(json.dumps({"train_end": "2020-03-01", "val_end": "2020-03-20"}))
+    out = tmp_path / "split.json"
+    for periods in (100, 150):
+        df = pd.DataFrame({"trade_date": pd.date_range("2020-01-01", periods=periods)})
+        write_split_config(df, "t", path=out, frozen_path=frozen)
+        config = json.loads(out.read_text())
+        assert (config["train_end"], config["val_end"], config["built_at"]) == ("2020-03-01", "2020-03-20", "t")
+        assert sum(config["rows"].values()) == periods
+
+
+def test_frozen_split_outside_the_data_is_an_error(tmp_path) -> None:
+    frozen = tmp_path / "frozen.json"
+    frozen.write_text(json.dumps({"train_end": "2020-03-01", "val_end": "2021-01-01"}))
+    df = pd.DataFrame({"trade_date": pd.date_range("2020-01-01", periods=100)})
+    with pytest.raises(ValueError, match="empty"):
+        write_split_config(df, "t", path=tmp_path / "split.json", frozen_path=frozen)

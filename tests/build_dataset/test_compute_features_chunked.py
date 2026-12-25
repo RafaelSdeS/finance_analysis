@@ -3,18 +3,10 @@
 Integration test for compute_features_chunked's 3-pass batching (chunked.py):
 verifies the chunked output matches an unchunked, one-shot run of the same
 pipeline stages (features.py + cross_sectional.py + clean.py).
-
-Run from project root: python tests/build_dataset/test_compute_features_chunked.py
-or: pytest tests/build_dataset/test_compute_features_chunked.py -v
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset.chunked import compute_features_chunked
 from src.build_dataset.clean import clean_dataset
@@ -242,7 +234,3 @@ def test_chunked_pipeline_stays_within_coarse_memory_and_time_ceiling(tmp_path) 
         f"tiny synthetic fixture -- investigate a memory regression (full-frame copy, "
         f"chunking bypassed, etc.)"
     )
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

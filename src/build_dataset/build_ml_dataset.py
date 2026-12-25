@@ -14,13 +14,14 @@ import pyarrow.parquet as pq
 
 from . import memory, terminal_events
 from .chunked import compute_features_chunked
+from .console import banner
 from .continuity import apply_ticker_continuity
 from .cross_sectional import BENCHMARK_COLS
 from .features import compute_fundamental_features, compute_price_features, fill_missing_cagr
 from .loaders import load_company_info, load_dividends, load_fundamentals, load_prices
 from .manifest import sync_dataset_version, write_manifest, write_split_config
 from .merge import MergeBatcher, merge_company_info
-from .paths import OUTPUT_PATH
+from .paths import FROZEN_SPLIT_PATH, OUTPUT_PATH, PRICES_DIR
 from .quality_filters import (
     attach_filing_dates,
     drop_orphan_prefix_rows,
@@ -97,26 +98,21 @@ def main():
     compute_features_chunked(tickers, batch_fn, dividends, benchmark, OUTPUT_PATH, chunk_size=chunk_size)
     del batch_fn
 
-    print()
-    print("=" * 80)
-    print("WRITING MANIFEST & CONFIG")
-    print("=" * 80)
+    banner("WRITING MANIFEST & CONFIG")
 
     # Read back column by column rather than loading the whole dataset.
-    manifest = write_manifest(parquet_path=OUTPUT_PATH, dropped_no_fundamentals=dropped_no_fundamentals)
-    write_split_config(pd.read_parquet(OUTPUT_PATH, columns=["trade_date"]))
-    sync_dataset_version(manifest)
-
-    print(f"Saved to: {OUTPUT_PATH}")
+    manifest = write_manifest(raw_dir=PRICES_DIR.parent, dropped_no_fundamentals=dropped_no_fundamentals)
+    write_split_config(pd.read_parquet(OUTPUT_PATH, columns=["trade_date"]), manifest["built_at"],
+                       frozen_path=FROZEN_SPLIT_PATH)
 
     # Part of the build, not a separate step: forward_excess_return() treats a missing
     # file as "no ticker ever died" instead of failing.
     terminal_events.main()
+    sync_dataset_version(manifest)
 
-    print()
-    print("=" * 80)
-    print("FINAL DATASET SUMMARY")
-    print("=" * 80)
+    print(f"Saved to: {OUTPUT_PATH}")
+
+    banner("FINAL DATASET SUMMARY")
     pf = pq.ParquetFile(OUTPUT_PATH)
     print(f"Rows: {pf.metadata.num_rows}")
     print(f"Columns: {len(pf.schema_arrow.names)}")

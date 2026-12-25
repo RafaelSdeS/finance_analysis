@@ -18,12 +18,8 @@ Part 3 (SKIPs if no fundamentals on disk): scans every ticker's balance sheet fo
 a vendor-switch cliff (see test_balance_sheet_has_no_vendor_switch_cliff below),
 and every ticker's TTM net_revenue for the flow analogue -- an adjacent-quarter
 jump a 4-quarter rolling sum cannot produce (test_flows_have_no_ttm_cliff).
-
-Run from project root:
-    python tests/data_collection/test_cvm_statements.py
 """
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -31,13 +27,12 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
 
-from src.data_collection import config, validate  # noqa: E402
-from src.data_collection.cvm.ratios import (  # noqa: E402
+from src.data_collection import config, validate
+from src.data_collection.cvm.ratios import (
     _apply_share_events, _share_events, _shares_asof, _ticker_family, ratios_from_statements,
 )
-from src.data_collection.cvm.statements import load_statements  # noqa: E402
+from src.data_collection.cvm.statements import load_statements
 
 TOLERANCE = 0.15  # 15%, consistent with validate_vs_yfinance's loose band
 
@@ -361,7 +356,3 @@ def test_apply_share_events_no_double_count_when_fre_already_reflects_split():
         tmp_path.unlink(missing_ok=True)
 
     print("PASS  RVEE3-shape share-event double-count guard")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

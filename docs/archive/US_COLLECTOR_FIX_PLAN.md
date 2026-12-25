@@ -1,5 +1,8 @@
 # US collector — fix plan (2026-07-29)
 
+> **Archived 2026-12-25:** its fixes are done or moved. What is still open moved to `docs/NEXT_STEPS.md`; the unticked boxes below
+> are the original text and are not maintained.
+
 Consolidates every open item from the 2026-07 bug audit (potholes 7-10; its doc is only in git history) and
 `US_EQUITIES_EXPANSION_PLAN.md` (Phase 0/3/6 open boxes, §8 decisions) into one ordered
 list. Ranked by value/effort, not by document order. Items marked **NOT DOING** are
@@ -33,7 +36,7 @@ contact so heavy traffic gets an email rather than a block. `load_env()` runs be
 `os.environ.get` on line 33, so a `.env` entry is picked up correctly (verified).
 
 - [ ] Add to `.env` (gitignored, local only):
-      `SEC_USER_AGENT=finance-analysis-research rafesilvadesouza@gmail.com`
+      `SEC_USER_AGENT=finance-analysis-research <your e-mail>`
 - [ ] Add a **placeholder** line to `.env.example` (tracked — never the real address).
 
 Takes effect next run. No behavioral change beyond the header value.

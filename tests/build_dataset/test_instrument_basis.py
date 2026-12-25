@@ -52,15 +52,12 @@ panels (BR dataset_v7, us_ml_dataset.parquet):
 DATA group: needs a built panel.
 """
 
-import sys
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset.paths import OUTPUT_PATH, US_OUTPUT_PATH  # noqa: E402
+from src.build_dataset.paths import OUTPUT_PATH, US_OUTPUT_PATH
 
 BR_PANEL = OUTPUT_PATH
 US_PANEL = US_OUTPUT_PATH
@@ -237,7 +234,3 @@ def test_share_count_plausible(market, path):
     assert bad_rows == 0, (
         f"{market}: {bad_rows:,} rows carry an impossible share count across "
         f"{len(bad)} tickers: {sorted(bad.index)}")
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-s"]))

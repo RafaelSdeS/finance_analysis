@@ -39,14 +39,10 @@ US identity checks are green on these rows.
 Synthetic fixtures only -- no network, FAST group.
 """
 
-import sys
-from pathlib import Path
 
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.data_collection.sec import companyfacts  # noqa: E402
+from src.data_collection.sec import companyfacts
 
 
 def _facts(concept: str, units: dict, taxonomy: str = "us-gaap") -> dict:
@@ -109,7 +105,3 @@ def test_ifrs_foreign_currency_fact_is_rejected():
     df = companyfacts._facts_to_frame(
         _facts("Equity", {"JPY": 1.1e13}, taxonomy="ifrs-full"), "Equity")
     assert df.empty, f"ifrs-full JPY fact admitted as USD: {list(df['val'])}"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

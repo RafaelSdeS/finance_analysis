@@ -1,9 +1,8 @@
 """refresh.py — one-command top-up for BR + US: macro, dividends, prices, fundamentals.
 
-Dividends come from the same yfinance response as prices, in two passes: a tail-only fetch for
-every ticker, then a full refetch only for tickers with a new dividend or split, whose stored
-adj_close is stale. `--full` refetches everyone in full. `--only dividends` has no price fetch
-to share, so it runs the standalone collector.
+Dividends come from the same yfinance response as prices: the tail for every ticker, and the whole
+history of those with a new dividend or split, whose stored adj_close is stale. `--full` refetches
+everyone in full. `--only dividends` has no price fetch to share, so it runs the standalone collector.
 
 BR's "macro" stage runs every market-wide table (br/pipeline.py's REFERENCE_STAGES).
 
@@ -12,7 +11,7 @@ Usage (from project root):
     python -m src.data_collection.refresh --market us
     python -m src.data_collection.refresh --only macro prices
     python -m src.data_collection.refresh --full
-    python -m src.data_collection.refresh --workers 12
+    python -m src.data_collection.refresh --workers 2         # slower, if Yahoo answers 429
 
     # keep a laptop awake during long runs (resumable per ticker if it dies anyway)
     systemd-inhibit --what=sleep:idle python -m src.data_collection.refresh
@@ -26,6 +25,7 @@ import pandas as pd
 
 from . import checkpoint, config
 from .br import pipeline as br_pipeline
+from .runlog import recorded
 from .sec import crosswalk, fundamentals as sec_fundamentals, universe as sec_universe
 from .us.fred_collectors import collect_macro_us
 from .yf.dividends import collect_dividends_yf
@@ -55,7 +55,7 @@ def _refresh_us_fundamentals(all_priced: list[str]) -> None:
     """
     cp = checkpoint.load("us_fundamentals_delta", "refresh")
     since = cp.get("last_run")
-    since = pd.Timestamp(since) if since else pd.Timestamp.now() - timedelta(days=FUNDAMENTALS_LOOKBACK_DAYS)
+    since = pd.Timestamp(since).tz_localize(None) if since else pd.Timestamp.now() - timedelta(days=FUNDAMENTALS_LOOKBACK_DAYS)
 
     filings = sec_universe.build_filings(progress=False)
     cw = pd.read_parquet(crosswalk.CROSSWALK_PATH) if crosswalk.CROSSWALK_PATH.exists() \
@@ -75,32 +75,17 @@ def _refresh_us_fundamentals(all_priced: list[str]) -> None:
 
 
 def _refresh_prices_and_dividends(tickers: list[str], mode: str, stages: set[str], full: bool,
-                                   workers: int, **price_kwargs) -> None:
-    """The prices+dividends pass for either market (see module docstring). `price_kwargs` goes
-    straight to collect_prices_yf."""
-    if "prices" not in stages:
-        if "dividends" in stages:
-            log.info("--- dividends (%d tickers) ---", len(tickers))
-            dividend_dir = price_kwargs.get("dividend_dir")
-            suffix = price_kwargs.get("suffix")
-            floor = price_kwargs.get("floor")
-            collect_dividends_yf(tickers, mode, dividend_dir=dividend_dir, suffix=suffix,
-                                  floor=floor, workers=workers)
-        return
-
-    want_dividends = "dividends" in stages
-    log.info("--- prices%s (%d tickers) ---", " + dividends" if want_dividends else "", len(tickers))
-    if full:
-        collect_prices_yf(tickers, mode, workers=workers, collect_dividends=want_dividends,
-                           **price_kwargs)
-        return
-
-    changed = collect_prices_yf(tickers, mode, workers=workers, full_refetch=set(),
-                                 collect_dividends=want_dividends, **price_kwargs) or set()
-    if changed:
-        log.info("--- prices full re-fetch for %d changed ticker(s) ---", len(changed))
-        collect_prices_yf(sorted(changed), mode, workers=workers, full_refetch=changed,
-                           collect_dividends=want_dividends, **price_kwargs)
+                                   workers: int, dividend_dir, **market) -> None:
+    """The prices+dividends pass for either market. `market` goes straight to the collectors."""
+    if "prices" in stages:
+        with_dividends = "dividends" in stages
+        log.info("--- prices%s (%d tickers) ---", " + dividends" if with_dividends else "", len(tickers))
+        collect_prices_yf(tickers, mode, workers=workers, tail_only=not full,
+                          dividend_dir=dividend_dir if with_dividends else None, **market)
+    elif "dividends" in stages:
+        log.info("--- dividends (%d tickers) ---", len(tickers))
+        market.pop("price_dir", None)
+        collect_dividends_yf(tickers, mode, dividend_dir=dividend_dir, workers=workers, **market)
 
 
 def _run_br(steps: tuple[str, ...]) -> None:
@@ -113,7 +98,8 @@ def _refresh_br(stages: set[str], full: bool, workers: int) -> None:
         _run_br(br_pipeline.REFERENCE_STAGES)
 
     if stages & {"prices", "dividends"}:
-        _refresh_prices_and_dividends(br_pipeline.price_universe(), "update", stages, full, workers)
+        _refresh_prices_and_dividends(br_pipeline.price_universe(), "update", stages, full, workers,
+                                       dividend_dir=config.DIVIDENDS_DIR)
 
     if "fundamentals" in stages:
         _run_br(("fundamentals",))
@@ -153,13 +139,15 @@ def main():
         log.info("=" * 60)
         log.info("REFRESH: BR")
         log.info("=" * 60)
-        _refresh_br(stages, args.full, args.workers)
+        with recorded(config.BR_RAW_DIR, command="refresh", stages=sorted(stages), full=args.full):
+            _refresh_br(stages, args.full, args.workers)
 
     if args.market in ("us", "both"):
         log.info("=" * 60)
         log.info("REFRESH: US")
         log.info("=" * 60)
-        _refresh_us(stages, args.full, args.workers)
+        with recorded(config.US_RAW_DIR, command="refresh", stages=sorted(stages), full=args.full):
+            _refresh_us(stages, args.full, args.workers)
 
     log.info("DONE.")
 

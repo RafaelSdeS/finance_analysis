@@ -4,15 +4,8 @@
 # snapshot, terminal_events) actually describes ONE consistent build, not a
 # mix of files left over from different runs. None of these are caught by
 # test_final_dataset.py (which only looks at the parquet's own contents) --
-# see docs/DATA_INTEGRITY_TEST_PLAN.md P0-b.
+# see docs/archive/DATA_INTEGRITY_TEST_PLAN.md P0-b.
 #
-# Feature scaling is deliberately out of scope here: nothing in src/portfolio/
-# consumes feature_scaler.joblib (LightGBM is scale-invariant, see
-# docs/archive/PORTFOLIO_IMPLEMENTATION_PLAN.md pothole P4), so scale_features.py's
-# output is not a build artifact this test needs to track.
-#
-# Run from project root:
-#   python tests/build_dataset/test_artifact_coherence.py
 
 import json
 import sys
@@ -82,8 +75,7 @@ def check_snapshot_matches(output_path: Path, label: str) -> tuple[str, bool, st
                 f"{snapshot_dir} has no ml_dataset.manifest.json")
 
     snap = json.loads(snap_manifest_path.read_text())
-    fingerprint_keys = ("rows", "tickers", "date_min", "date_max", "columns", "column_stats")
-    matches = all(current.get(k) == snap.get(k) for k in fingerprint_keys)
+    matches = "content_sha256" in current and current["content_sha256"] == snap.get("content_sha256")
     detail = "" if matches else f"{snapshot_dir.name} is stale vs current build -- sync_dataset_version() didn't run"
     return (f"[{label}] latest {snapshot_dir.name} matches current manifest", matches, detail)
 
@@ -116,7 +108,7 @@ def main() -> int:
         checks += check_split_manifest_agree(US_OUTPUT_PATH, US_SPLIT_CONFIG_PATH, "US")
         # No US snapshot check: sync_dataset_version() has never been called
         # with a US path and no us_dataset_v{N}/ directory exists (2026-08-16,
-        # see docs/DATA_INTEGRITY_TEST_PLAN.md). Nothing to assert yet.
+        # see docs/archive/DATA_INTEGRITY_TEST_PLAN.md). Nothing to assert yet.
         # No US terminal_events check either -- the concept doesn't exist on
         # that side (US collection has no delisted-recovery/continuity path).
     else:

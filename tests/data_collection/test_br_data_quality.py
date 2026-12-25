@@ -4,7 +4,7 @@ test_br_data_quality.py
 Whole-universe sanity sweep over data/raw/br/{prices,fundamentals,dividends,
 macro,company_info,corporate_events,filing_dates} -- the BR analogue of
 test_us_data_quality.py, closing the gap noted
-in docs/DATA_INTEGRITY_TEST_PLAN.md P1-a: nothing previously swept raw BR
+in docs/archive/DATA_INTEGRITY_TEST_PLAN.md P1-a: nothing previously swept raw BR
 data file-by-file (only the built ml_dataset.parquet was checked, by
 test_final_dataset.py). Delegates to validate.validate_prices /
 validate_fundamentals / validate_dividends -- the same write-time gates the
@@ -33,7 +33,7 @@ Real findings from writing this test, 2026-08-16:
      accepted class it is, not treated as a new bug to fix.
   3. BOVA11 and CAMB3 have a genuinely different, NEW defect: a NaN (not
      zero) raw OHLC bar -- see validate.py's NaN-OHLC check added the same
-     day (D2/D3 in docs/DATA_INTEGRITY_TEST_PLAN.md). Zero-tolerance, not
+     day (D2/D3 in docs/archive/DATA_INTEGRITY_TEST_PLAN.md). Zero-tolerance, not
      folded into the LUXM4-style ceiling: BOVA11 is the market-beta
      benchmark for the whole panel, this is not a name to quietly tolerate.
   4. Dividends (BR: 314 files, US: 4,243 files) were previously swept by
@@ -49,22 +49,18 @@ Real findings from writing this test, 2026-08-16:
      landing inside both plausible ranges survives it. The two series track
      each other by construction, which makes their spread a much tighter
      instrument than either range -- see _SELIC_CDI_MAX_SPREAD.
-  7. Added 2026-08-23: the four market-wide REFERENCE tables. This file only
+  7. Added 2026-08-23: the market-wide REFERENCE tables. This file only
      ever globbed the one-file-per-ticker directories, so company_info,
-     corporate_events, filing_dates and sectors were swept by nothing --
-     even though validate.py already shipped validate_company_info /
-     validate_corporate_events / validate_sectors and simply had no caller.
+     corporate_events and filing_dates were swept by nothing -- even though
+     validate.py already shipped validate_company_info /
+     validate_corporate_events and simply had no caller.
      One real finding: company_info.cnpj is stored in TWO formats (388 bare
      14-digit, 306 punctuated), which reads as 578 distinct companies where
      there are 455. Harmless only because every current consumer normalises
      first. See test_reference_tables_clean.
-
-Run from project root:
-    python tests/data_collection/test_br_data_quality.py
 """
 
 import re
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -72,9 +68,8 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
 
-from src.data_collection import validate  # noqa: E402
+from src.data_collection import validate
 
 BR_ROOT = ROOT / "data/raw/br"
 US_ROOT = ROOT / "data/raw/us"
@@ -307,10 +302,9 @@ def test_reference_tables_clean():
       filing_dates    -> CVM DT_RECEB. The entire no-lookahead claim rests on
                          this table; test_final_dataset.py measures how often
                          it's USED, nothing checked it was internally sound.
-      sectors         -> small sanity aggregate.
 
-    validate.py already had validate_company_info / validate_corporate_events /
-    validate_sectors and nothing called them on what's actually on disk -- so
+    validate.py already had validate_company_info / validate_corporate_events
+    and nothing called them on what's actually on disk -- so
     most of this is wiring, not new predicates.
 
     All measured 2026-08-23. One is RED: see _CNPJ_CANONICAL below.
@@ -336,7 +330,7 @@ def test_reference_tables_clean():
         # 455 real companies, a 27% phantom-company over-count for anything
         # grouping on the raw value. Harmless TODAY only because every current
         # consumer normalises first (quality_filters.py:328, cvm/delistings.py:49,
-        # cvm/filing_dates.py:50, cvm/sectors.py:35) -- and quality_filters' is
+        # cvm/filing_dates.py:50) -- and quality_filters' is
         # the single line standing between the panel and a 44% filing-date join
         # miss. That is a landmine, not a convention. Fix is one str.replace at
         # write time in cvm/company_info.py.
@@ -347,13 +341,6 @@ def test_reference_tables_clean():
         print(f"{'PASS' if file_ok else 'FAIL'}  company_info: {len(df)} tickers, "
               f"errors={r.errors}, unknown status={unknown}, sector NaN={sector_nan}, "
               f"dup ticker={dup}, non-canonical cnpj={noncanonical}")
-
-    # -- sectors -----------------------------------------------------------
-    path = BR_ROOT / "company_info/sectors.parquet"
-    if path.exists():
-        r = validate.validate_sectors(pd.read_parquet(path))
-        ok &= r.passed
-        print(f"{'PASS' if r.passed else 'FAIL'}  sectors: errors={r.errors}")
 
     # -- corporate_events --------------------------------------------------
     path = BR_ROOT / "corporate_events/corporate_events.parquet"
@@ -478,7 +465,3 @@ def test_macro_clean():
               f"max |spread| {spread.max():.5f} (ceiling {_SELIC_CDI_MAX_SPREAD})")
 
     assert ok, "see the FAIL lines above"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

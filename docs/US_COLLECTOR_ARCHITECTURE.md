@@ -2,8 +2,8 @@
 
 Reference guide, not a plan or audit — a walkthrough of what the US collection code
 actually does today and why it's shaped the way it is. For the buildout history, open
-items, and measured bug list, see `US_EQUITIES_EXPANSION_PLAN.md` (the live log this
-doc summarizes the *end state* of) and `US_COLLECTOR_FIX_PLAN.md`. For per-vendor
+items, and measured bug list, see `archive/US_EQUITIES_EXPANSION_PLAN.md` (the live log this
+doc summarizes the *end state* of) and `archive/US_COLLECTOR_FIX_PLAN.md`. For per-vendor
 mechanics (auth, rate limits, endpoints) shared with BR, see `DATA_VENDORS_OVERVIEW.md`.
 This doc only covers Stage 1 (collection) plus the handful of Stage 2 functions that
 are genuinely US-specific (`build_us_dataset.py`).

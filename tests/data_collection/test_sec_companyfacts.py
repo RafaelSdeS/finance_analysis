@@ -34,14 +34,9 @@ companyfacts-shaped dicts):
     NaN 22.9% overall, 58.7% of those NaN rows in December vs 26.4% of all
     rows. Fixed by deriving Q4 = FY total - (Q1+Q2+Q3), only when exactly 3
     quarters nest inside the FY window.
-
-Usage: python tests/data_collection/test_sec_companyfacts.py
 """
 
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pandas as pd
 
@@ -541,31 +536,3 @@ def test_ytd_to_discrete_rejects_negative_differenced_revenue():
     assert pd.isna(out["net_revenue"].iloc[1]), "negative differenced revenue must be NaN'd, not shipped as -10"
     assert out["flows_defined"].iloc[1] == 0
     print("OK: ytd_to_discrete rejects a negative differenced net_revenue as a restatement-basis mismatch")
-
-
-if __name__ == "__main__":
-    test_as_first_reported_takes_earliest_filing()
-    test_quarterly_only_drops_annual_duplicate()
-    test_malformed_start_date_dropped_not_crashing()
-    test_derive_q4_handles_a_quarterly_frame_with_no_start_column()
-    test_as_first_reported_drops_implausible_ancient_end_date()
-    test_resolve_item_unions_across_concepts_per_period()
-    test_resolve_item_priority_on_overlap()
-    test_extract_line_items_conservative_available_date()
-    test_extract_line_items_clusters_nearby_period_ends()
-    test_shares_outstanding_does_not_fragment_periods()
-    test_facts_to_frame_rejects_wrong_unit_key_for_shares_concepts()
-    test_reject_sequential_outliers_flags_isolated_bad_quarter()
-    test_reject_sequential_outliers_does_not_anchor_on_a_bad_first_value()
-    test_reject_sequential_outliers_does_not_reanchor_on_a_persistent_bad_run()
-    test_reject_sequential_outliers_accepts_a_plausible_large_jump()
-    test_extract_line_items_rejects_outlier_shares_outstanding_end_to_end()
-    test_extract_line_items_picks_up_ifrs_full_taxonomy()
-    test_derive_q4_fills_missing_fiscal_year_end()
-    test_derive_q4_skips_when_quarters_incomplete()
-    test_extract_line_items_derives_q4_and_clusters_with_instant_concepts()
-    test_period_months_ifrs_full_is_annual_not_hardcoded_quarterly()
-    test_ytd_to_discrete_reconciles_to_real_filing()
-    test_ytd_to_discrete_missing_quarter_nans_instead_of_guessing()
-    test_ytd_to_discrete_starts_new_group_on_fye_change()
-    test_ytd_to_discrete_rejects_negative_differenced_revenue()

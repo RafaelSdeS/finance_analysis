@@ -1,20 +1,12 @@
 #!/usr/bin/env python3
 """
 load_dividends()'s implausible-value_per_share sanity ceiling.
-
-Run from project root: python tests/build_dataset/test_loaders.py
-or: pytest tests/build_dataset/test_loaders.py -v
 """
 
-import sys
-from pathlib import Path
 
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.build_dataset import loaders  # noqa: E402
+from src.build_dataset import loaders
 
 
 def test_load_dividends_drops_implausible_value_per_share(tmp_path, monkeypatch) -> None:
@@ -112,7 +104,3 @@ def test_load_fundamentals_optimize_dtypes_downcasts_numeric_keeps_cik(tmp_path,
     optimized = loaders.load_fundamentals(optimize_dtypes=True)
     assert optimized["net_income"].dtype == "float32"
     assert optimized["cik"].dtype == "int64"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

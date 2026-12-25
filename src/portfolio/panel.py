@@ -2,12 +2,13 @@
 point-in-time liquid universe, labeled, plus the BOVA11 and CDI reference curves."""
 
 import json
+from typing import NamedTuple
 
 import pandas as pd
 
 from src.build_dataset.paths import OUTPUT_PATH, PRICES_DIR, SPLIT_CONFIG_PATH
 from src.build_dataset.terminal_events import load_terminal_events
-from src.portfolio import universe
+from src.portfolio import contrarian, universe
 from src.portfolio.backtest import buy_and_hold_curve, cdi_curve
 from src.portfolio.features import feature_columns
 from src.portfolio.labels import forward_excess_return
@@ -39,28 +40,47 @@ def window_bounds(window: str) -> tuple:
     raise ValueError(f"unknown window {window!r}, choose from {WINDOW_CHOICES}")
 
 
-def load_panel(top_n: int, horizon_td: int, rebalance_freq: str = "Q", extra_cols=(),
-               truncate_end: pd.Timestamp | None = None):
-    """(df, membership, rebalance_dates). `df` holds the model features plus `extra_cols` and
-    `label`. `truncate_end` drops later rows before anything is computed from them."""
+class Panel(NamedTuple):
+    """`df`: model features, label and contrarian signal, universe rows only. `membership`,
+    `reb_dates`: the point-in-time universe and its calendar. `prices`: the WHOLE history of every
+    ticker that was ever in the universe, so the risk model has a window for a name that has just
+    entered. `cdi`: %/day."""
+    df: pd.DataFrame
+    membership: pd.DataFrame
+    reb_dates: pd.DatetimeIndex
+    prices: pd.DataFrame
+    cdi: pd.DataFrame
+
+
+def load_panel(top_n: int, horizon_td: int, rebalance_freq: str = "Q",
+               truncate_end: pd.Timestamp | None = None) -> Panel:
+    """`truncate_end` hides everything not known by that date: later rows, and labels that closed
+    or deaths that were recorded after it."""
     print("Loading dataset (full feature set)...")
-    cols = {"ticker", "trade_date", "adj_close", "traded_amount", *feature_columns(include_sector=False),
-            *extra_cols}
+    cols = {"ticker", "trade_date", "adj_close", "traded_amount", *feature_columns(), *contrarian.INPUT_COLS}
     df = pd.read_parquet(OUTPUT_PATH, columns=sorted(cols))
+
+    # Both before the universe cut: they look along a ticker's own rows, and a ticker that leaves
+    # the universe and comes back would have its window jump over the years in between.
+    print(f"Building the {horizon_td}-day forward-excess-return label...")
+    df[["label", "label_close"]] = forward_excess_return(df, horizon_td, load_terminal_events())
+    contrarian.add_smoothed_earnings_yield(df)
+
     if truncate_end is not None:
-        df = df[df["trade_date"] <= truncate_end]
+        df = df[df["trade_date"] <= truncate_end].copy()
+        df["label"] = df["label"].where(df["label_close"] <= truncate_end)
         print(f"  truncated input to <= {truncate_end.date()} ({len(df)} rows) -- "
               f"simulates design-time, nothing after this date exists yet")
 
     print(f"Building point-in-time liquid universe (top_n={top_n}, rebalance_freq={rebalance_freq})...")
     membership = universe.liquid_universe(df[["ticker", "trade_date", "traded_amount"]],
                                           top_n=top_n, rebalance_freq=rebalance_freq)
+    prices = df.loc[df["ticker"].isin(membership["ticker"]), ["ticker", "trade_date", "adj_close"]]
     df = universe.restrict_to_universe(df, membership)
     print(f"  restricted to {len(df)} rows, {df['ticker'].nunique()} tickers ever in the universe")
 
-    print(f"Building the {horizon_td}-day forward-excess-return label...")
-    df["label"] = forward_excess_return(df, horizon_td=horizon_td, terminal_events=load_terminal_events())
-    return df, membership, universe.rebalance_dates(membership)
+    cdi = df[["trade_date", "cdi"]].drop_duplicates().sort_values("trade_date")
+    return Panel(df, membership, universe.rebalance_dates(membership), prices, cdi)
 
 
 def reference_curves(index: pd.DatetimeIndex, cdi: pd.DataFrame) -> tuple[pd.Series, pd.Series]:

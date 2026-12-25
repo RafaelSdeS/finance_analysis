@@ -3,18 +3,12 @@
 Which tickers a BR collection covers, and which stages run, for both entrypoints
 (br/pipeline.py and refresh.py). Every failure pinned here was silent: the run logged
 DONE while leaving tickers or tables stale.
-
-Run from project root: python tests/data_collection/test_universe_derivation.py
 """
 
-import sys
-from pathlib import Path
 from unittest import mock
 
 import pandas as pd
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config, refresh
 from src.data_collection.br import pipeline
@@ -43,7 +37,6 @@ def br(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.cvm_filing_dates, "collect_filing_dates", record("filing_dates"))
     monkeypatch.setattr(pipeline.macro, "collect_macro", record("macro"))
     monkeypatch.setattr(pipeline.cvm_company_info, "synthesize_company_info", write_company_info)
-    monkeypatch.setattr(pipeline.cvm_sectors, "build_sectors", record("sectors"))
     monkeypatch.setattr(pipeline.yf_dividends, "collect_splits_yf", record("corporate_events"))
     monkeypatch.setattr(pipeline.collect_delisted, "collect", record("delisted"))
     monkeypatch.setattr(pipeline, "_collect", lambda name, tickers, mode: state.calls.append((name, tickers)))
@@ -117,7 +110,3 @@ def test_paid_delisted_backfill_only_on_keyed_whole_universe_full_scale(
 def test_steps_run_only_what_was_asked(br):
     assert pipeline.run("update", steps=("company_info", "filing_dates"))
     assert [name for name, _ in br.calls] == ["filing_dates", "company_info"]
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))

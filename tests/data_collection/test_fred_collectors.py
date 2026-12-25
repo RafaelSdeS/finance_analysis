@@ -6,17 +6,11 @@ observations (not blank) -- unhandled, pd.to_numeric would raise instead of
 coercing to NaN, and a stray "." row would silently become a bad float if
 coercion were skipped. Also verifies the collected series lands as
 (reference_date, <name>) with the missing row dropped.
-
-Usage:
-    python tests/data_collection/test_fred_collectors.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import config
 from src.data_collection.us import fred_collectors
@@ -44,7 +38,3 @@ def test_missing_observation_and_rename():
         assert set(df["fed_funds"]) == {0.80, 1.07}
 
     print("OK: FRED '.' missing-observation marker dropped, not coerced into a bad float")
-
-
-if __name__ == "__main__":
-    test_missing_observation_and_rename()

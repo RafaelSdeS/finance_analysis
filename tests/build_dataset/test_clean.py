@@ -6,19 +6,11 @@ Previously only exercised as a byproduct of the end-to-end comparison in
 test_compute_features_chunked.py and of validating the real production
 dataset in test_final_dataset.py -- never given a fixture that isolates
 each branch (exact duplicate vs. near-duplicate, a genuine inf value).
-
-Run from project root: python tests/build_dataset/test_clean.py
-or: pytest tests/build_dataset/test_clean.py -v
 """
 
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.build_dataset.clean import clean_dataset
 
@@ -88,7 +80,3 @@ def test_sorted_by_ticker_then_trade_date_with_reset_index() -> None:
         ["2026-01-01", "2026-01-02", "2026-01-01"]
     ))
     assert list(result.index) == [0, 1, 2]
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -6,18 +6,12 @@ history: a row already accepted onto disk in a previous run (e.g. a known
 vendor data glitch from years ago) must not permanently block ingestion of
 new, valid rows. Also checks validate_prices tolerates float noise at the
 OHLC bracket boundary instead of flagging it as a violation.
-
-Usage:
-    python tests/data_collection/test_merge_save_new_rows_only.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 
 import pandas as pd
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection import validate
 from src.data_collection.storage import _merge_save
@@ -73,9 +67,3 @@ def test_bracket_check_tolerates_float_noise():
     vr = validate.validate_prices(df)
     assert vr.passed, f"float noise should not fail validation: {vr.errors}"
     print("OK: bracket check tolerates float noise at the boundary")
-
-
-if __name__ == "__main__":
-    test_old_bad_row_does_not_block_new_good_row()
-    test_bad_row_in_new_batch_still_blocks()
-    test_bracket_check_tolerates_float_noise()

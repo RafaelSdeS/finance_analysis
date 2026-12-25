@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 
 from .. import config
+from ..storage import write_parquet
 from .crosswalk import CROSSWALK_PATH, build_crosswalk
 from .delistings import build_delist_events
-from .sectors import sector_by_ticker
 
 log = logging.getLogger("cvm")
 
@@ -36,8 +36,8 @@ def synthesize_company_info() -> None:
     the crosswalk first, so a company that just went public is found."""
     build_crosswalk()
     xwalk = pd.read_parquet(CROSSWALK_PATH)[["ticker", "cnpj", "corporate_name", "cvm_code"]]
-    delist = build_delist_events().drop_duplicates("ticker", keep="last")  # ticker, cnpj, delist_date, motivo_cancel, sit
-    sector_by = sector_by_ticker()
+    delist = build_delist_events().drop_duplicates("ticker", keep="last")
+    sector_by = delist.dropna(subset=["sector"]).set_index("ticker")["sector"]
 
     path = config.COMPANY_INFO_PATH
     existing = pd.read_parquet(path) if path.exists() else pd.DataFrame(columns=_COLS)
@@ -80,8 +80,7 @@ def synthesize_company_info() -> None:
 
     out = (pd.concat([refreshed, new_rows], ignore_index=True)
              .drop_duplicates("ticker", keep="last"))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(path, index=False)
+    write_parquet(out, path)
     log.info("company_info: %d status change(s) (%d reactivation(s) blocked as stale), "
               "+%d new row(s) -> %d total",
               int(changed.sum()), blocked, len(new_rows), len(out))

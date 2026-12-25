@@ -12,19 +12,13 @@ real network or zip needed): cnpj digit-stripping, unparseable-date rows
 dropped, and the earliest-receipt-wins dedup for restated filings (a company
 can appear twice for the same quarter across filing versions -- the market
 saw the numbers at the first, not the restated, receipt date).
-
-Usage:
-    python tests/data_collection/test_cvm_filing_dates.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 import pandas as pd
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.data_collection.cvm import filing_dates
 
@@ -37,7 +31,7 @@ def test_fetch_year_parses_and_strips_cnpj():
     rows = [_row("11.111.111/0001-01", "1234", "2026-03-31", "2026-04-20")]
     with mock.patch.object(filing_dates.http, "fetch_zip", return_value=object()), \
          mock.patch.object(filing_dates.http, "read_csv", return_value=rows):
-        out = filing_dates._fetch_year("itr", 2026)
+        out = filing_dates._fetch_year("ITR", 2026)
 
     assert out is not None and len(out) == 1
     r = out.iloc[0]
@@ -58,7 +52,7 @@ def test_fetch_year_keeps_earliest_receipt_for_restated_filing():
     ]
     with mock.patch.object(filing_dates.http, "fetch_zip", return_value=object()), \
          mock.patch.object(filing_dates.http, "read_csv", return_value=rows):
-        out = filing_dates._fetch_year("dfp", 2026)
+        out = filing_dates._fetch_year("DFP", 2026)
 
     assert len(out) == 1, "must collapse to one row per (cnpj, cvm_code, quarter)"
     assert out.iloc[0]["received_date"] == pd.Timestamp("2026-04-20")
@@ -73,7 +67,7 @@ def test_fetch_year_drops_rows_with_unparseable_dates():
     ]
     with mock.patch.object(filing_dates.http, "fetch_zip", return_value=object()), \
          mock.patch.object(filing_dates.http, "read_csv", return_value=rows):
-        out = filing_dates._fetch_year("itr", 2026)
+        out = filing_dates._fetch_year("ITR", 2026)
 
     assert len(out) == 1
     assert out.iloc[0]["cnpj"] == "11111111000101"
@@ -82,7 +76,7 @@ def test_fetch_year_drops_rows_with_unparseable_dates():
 
 def test_fetch_year_returns_none_when_year_not_published():
     with mock.patch.object(filing_dates.http, "fetch_zip", return_value=None):
-        out = filing_dates._fetch_year("dfp", 1999)
+        out = filing_dates._fetch_year("DFP", 1999)
 
     assert out is None
     print("OK: unpublished year (404) returns None")
@@ -91,7 +85,7 @@ def test_fetch_year_returns_none_when_year_not_published():
 def test_fetch_year_returns_none_on_empty_register():
     with mock.patch.object(filing_dates.http, "fetch_zip", return_value=object()), \
          mock.patch.object(filing_dates.http, "read_csv", return_value=[]):
-        out = filing_dates._fetch_year("itr", 2026)
+        out = filing_dates._fetch_year("ITR", 2026)
 
     assert out is None
     print("OK: empty register returns None")
@@ -121,12 +115,3 @@ def test_collect_filing_dates_noop_rerun_does_not_crash():
     assert len(result) == 1
     assert result.iloc[0]["cnpj"] == "11111111000101"
     print("OK: a no-op rerun (nothing new published) returns existing data without crashing")
-
-
-if __name__ == "__main__":
-    test_fetch_year_parses_and_strips_cnpj()
-    test_fetch_year_keeps_earliest_receipt_for_restated_filing()
-    test_fetch_year_drops_rows_with_unparseable_dates()
-    test_fetch_year_returns_none_when_year_not_published()
-    test_fetch_year_returns_none_on_empty_register()
-    test_collect_filing_dates_noop_rerun_does_not_crash()

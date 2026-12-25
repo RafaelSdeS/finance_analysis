@@ -12,6 +12,7 @@ import pandas as pd
 
 from ..ratios import compute_ratios
 from .. import config, validate
+from ..storage import write_parquet
 from . import companyfacts, crosswalk, fds, selected_financial_data, tenq, universe
 
 log = logging.getLogger("sec")
@@ -82,7 +83,7 @@ def _derive_annual_q4(quarters: pd.DataFrame, annual: pd.DataFrame) -> tuple[pd.
 # from the PREDECESSOR, a legally different company. Rows with `end` before the date the new
 # entity came into existence are dropped. Each was confirmed through its Form 10-12B/G or
 # exchange offer. Redomiciliations, re-IPOs and mergers don't belong here (same company, or no
-# predecessor still trading); rejected candidates are in docs/US_EQUITIES_EXPANSION_PLAN.md.
+# predecessor still trading); rejected candidates are in docs/archive/US_EQUITIES_EXPANSION_PLAN.md.
 PREDECESSOR_CUTOFFS = {
     1675149: "2016-06-29",  # AA: Alcoa Corp, spun from Alcoa Inc (now Arconic)
     2035989: "2024-09-06",  # AMRZ: Amrize, spun from Holcim
@@ -291,7 +292,7 @@ def collect_fundamentals_us(tickers: list[str], fund_dir=None, workers: int = 8,
         try:
             df = build_company_fundamentals(int(cik), filings)
         except Exception as e:
-            log.warning("fundamentals %s (CIK %s): skipping after error: %s", ticker, cik, e)
+            log.error("fundamentals %s (CIK %s): skipping after error: %s", ticker, cik, e)
             return
         if df.empty:
             log.info("fundamentals %s (CIK %s): no data from either tier", ticker, cik)
@@ -299,7 +300,7 @@ def collect_fundamentals_us(tickers: list[str], fund_dir=None, workers: int = 8,
         vr = validate.validate_us_fundamentals(df)
         for w in vr.warnings:
             log.warning("fundamentals %s (CIK %s): %s", ticker, cik, w)
-        df.to_parquet(fund_dir / f"{ticker}.parquet", index=False)
+        write_parquet(df, fund_dir / f"{ticker}.parquet")
         log.info("fundamentals %s: %d rows (%s)", ticker, len(df),
                   df["fundamentals_tier"].value_counts().to_dict())
 

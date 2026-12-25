@@ -11,12 +11,15 @@ The wide frame never exists for more than one batch. One batch is one parquet ro
 so chunk_size trades memory against compression (see memory.MIN_CHUNK).
 """
 
+import os
+
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from . import memory
 from .clean import clean_dataset
+from .console import banner
 from .cross_sectional import (
     CROSS_SECTIONAL_INPUT_COLS,
     CROSS_SECTIONAL_OUTPUT_COLS,
@@ -30,10 +33,6 @@ from .features import (
     compute_price_features,
     recompute_valuation_daily,
 )
-
-
-def _banner(title):
-    print(f"\n{'=' * 80}\n{title}\n{'=' * 80}")
 
 
 def _write_ticker_features(batches, batch_fn, dividends, valuation_fn, tmp_path, slim_path):
@@ -103,7 +102,12 @@ def _cross_sectional_features(slim_path, benchmark):
 
 
 def _write_final(tmp_path, cross_sectional, output_path):
-    """Pass 3: wide batches + cross-sectional columns, cleaned -> output_path. Returns rows."""
+    """Pass 3: wide batches + cross-sectional columns, cleaned -> output_path. Returns rows.
+
+    Written under another name first: when a row group fails (the memory cap raises by design),
+    closing the writer still leaves a readable parquet, holding only the first tickers.
+    """
+    partial_path = output_path.with_suffix(".partial.parquet")
     pf = pq.ParquetFile(tmp_path)
     total_rows = 0
     writer = None
@@ -126,7 +130,7 @@ def _write_final(tmp_path, cross_sectional, output_path):
 
             table = pa.Table.from_pandas(batch, preserve_index=False)
             if writer is None:
-                writer = pq.ParquetWriter(output_path, table.schema)
+                writer = pq.ParquetWriter(partial_path, table.schema)
             else:
                 table = table.cast(writer.schema)
             writer.write_table(table)
@@ -138,6 +142,7 @@ def _write_final(tmp_path, cross_sectional, output_path):
     finally:
         if writer is not None:
             writer.close()
+    os.replace(partial_path, output_path)
     return total_rows
 
 
@@ -156,16 +161,16 @@ def compute_features_chunked(tickers, batch_fn, dividends, benchmark, output_pat
     slim_path = output_path.with_suffix(".slim.parquet")
     batches = [tickers[i:i + chunk_size] for i in range(0, len(tickers), chunk_size)]
 
-    _banner(f"PASS 1/3: PER-TICKER FEATURES IN {len(batches)} BATCHES (chunk_size={chunk_size})")
+    banner(f"PASS 1/3: PER-TICKER FEATURES IN {len(batches)} BATCHES (chunk_size={chunk_size})")
     _write_ticker_features(batches, batch_fn, dividends, valuation_fn, tmp_path, slim_path)
     getattr(batch_fn, "release", lambda: None)()
     memory.reclaim()
 
-    _banner("PASS 2/3: CROSS-SECTIONAL (MARKET/SECTOR) FEATURES")
+    banner("PASS 2/3: CROSS-SECTIONAL (MARKET/SECTOR) FEATURES")
     cross_sectional = _cross_sectional_features(slim_path, benchmark)
     memory.reclaim()
 
-    _banner("PASS 3/3: MERGING CROSS-SECTIONAL FEATURES + CLEANING")
+    banner("PASS 3/3: MERGING CROSS-SECTIONAL FEATURES + CLEANING")
     total_rows = _write_final(tmp_path, cross_sectional, output_path)
 
     tmp_path.unlink()

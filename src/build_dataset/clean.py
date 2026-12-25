@@ -2,13 +2,12 @@
 
 import numpy as np
 
+from .console import banner
+
 
 def clean_dataset(df):
 
-    print()
-    print("=" * 80)
-    print("CLEANING DATASET")
-    print("=" * 80)
+    banner("CLEANING DATASET")
 
     before = len(df)
     # In place, because this runs per row group while the caller still holds the frame.

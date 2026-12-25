@@ -8,22 +8,15 @@ IPO'd and filed its first FCA this year is discoverable without a manual
 crosswalk rebuild or BolsAI's /stocks/ registry. Before this change, a brand-
 new ticker present in CVM's CAD registry but absent from a stale on-disk
 crosswalk would silently never appear in company_info.parquet.
-
-Run from project root:
-    python tests/data_collection/test_company_info.py
 """
 
-import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 import pandas as pd
-import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from src.data_collection.cvm import company_info  # noqa: E402
+from src.data_collection.cvm import company_info
 
 
 def _delist_df():
@@ -33,6 +26,7 @@ def _delist_df():
         "delist_date": [pd.NaT, pd.NaT],
         "motivo_cancel": [None, None],
         "sit": ["ATIVO", "ATIVO"],
+        "sector": [None, "Energia"],
     })
 
 
@@ -64,8 +58,7 @@ def test_synthesize_calls_build_crosswalk():
         with mock.patch.object(company_info, "build_crosswalk", build_crosswalk_mock), \
              mock.patch.object(company_info, "CROSSWALK_PATH", crosswalk_path), \
              mock.patch.object(company_info.config, "COMPANY_INFO_PATH", company_info_path), \
-             mock.patch.object(company_info, "build_delist_events", return_value=_delist_df().iloc[:1]), \
-             mock.patch.object(company_info, "sector_by_ticker", return_value=pd.Series(dtype=object)):
+             mock.patch.object(company_info, "build_delist_events", return_value=_delist_df().iloc[:1]):
             company_info.synthesize_company_info()
 
         build_crosswalk_mock.assert_called_once()
@@ -81,8 +74,7 @@ def test_new_ipo_ticker_discovered_via_crosswalk():
         with mock.patch.object(company_info, "build_crosswalk", mock.Mock()), \
              mock.patch.object(company_info, "CROSSWALK_PATH", crosswalk_path), \
              mock.patch.object(company_info.config, "COMPANY_INFO_PATH", company_info_path), \
-             mock.patch.object(company_info, "build_delist_events", return_value=_delist_df()), \
-             mock.patch.object(company_info, "sector_by_ticker", return_value=pd.Series(dtype=object)):
+             mock.patch.object(company_info, "build_delist_events", return_value=_delist_df()):
             company_info.synthesize_company_info()
 
         out = pd.read_parquet(company_info_path)
@@ -91,7 +83,4 @@ def test_new_ipo_ticker_discovered_via_crosswalk():
         assert new_row.iloc[0]["cnpj"] == "99999999000199"
         assert new_row.iloc[0]["cvm_code"] == "99999"
         assert new_row.iloc[0]["status"] == "ATIVO"
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+        assert new_row.iloc[0]["sector"] == "Energia"

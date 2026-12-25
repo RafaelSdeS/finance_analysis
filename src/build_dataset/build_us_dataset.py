@@ -27,6 +27,7 @@ from src.data_collection.sec.universe import compute_coverage
 
 from . import memory
 from .chunked import compute_features_chunked
+from .console import banner
 from .cross_sectional import BENCHMARK_COLS
 from .features import (
     _safe_ratio,
@@ -56,7 +57,7 @@ KNOWN_NO_FUNDAMENTALS_US = {
 }
 
 # Universe gate, from each ticker's full price history, so a formerly liquid delisted name
-# still qualifies. NOT point-in-time: it uses lifetime medians, like build_top50_universe.py.
+# still qualifies. NOT point-in-time: it uses lifetime medians.
 MIN_PRICE_ROWS = 250
 MIN_MEDIAN_CLOSE = 1.0
 MIN_MEDIAN_DOLLAR_VOLUME = 1_000_000
@@ -111,10 +112,7 @@ def merge_company_info_us(df, company_info):
     """Join ticker -> sic/sic_description/sector. BR's sibling fill, crosswalk fallback and
     status inference have no US counterpart."""
 
-    print()
-    print("=" * 80)
-    print("ADDING US COMPANY INFO")
-    print("=" * 80)
+    banner("ADDING US COMPANY INFO")
 
     # `cik` already came with the fundamentals row (the CIK the filing was made under); drop
     # this copy so pandas doesn't create cik_x/cik_y.
@@ -151,10 +149,7 @@ def merge_macro_us(dataset):
     ipca  <- CPIAUCSL index, as month-over-month % change, shifted by the publication lag
     """
 
-    print()
-    print("=" * 80)
-    print("ADDING US MACRO SERIES (RISK-FREE RATE, INFLATION)")
-    print("=" * 80)
+    banner("ADDING US MACRO SERIES (RISK-FREE RATE, INFLATION)")
 
     rf = pd.read_parquet(US_MACRO_DIR / "risk_free_3m.parquet")[["reference_date", "risk_free_3m"]]
     rf = rf.sort_values("reference_date").copy()
@@ -197,10 +192,7 @@ def compute_valuation_daily_us(df):
     EBITDA isn't collected (no D&A concept mapped), so every EBITDA-based column stays NaN.
     """
 
-    print()
-    print("=" * 80)
-    print("COMPUTING US DAILY VALUATION RATIOS")
-    print("=" * 80)
+    banner("COMPUTING US DAILY VALUATION RATIOS")
 
     df["market_cap"] = df["close"] * df["shares_outstanding"]
 
@@ -274,10 +266,7 @@ def build_universe_gate_from_files(dir, min_rows=MIN_PRICE_ROWS, min_median_clos
                                     min_median_dollar_volume=MIN_MEDIAN_DOLLAR_VOLUME):
     """Set of tickers passing the gate, from a per-file scan of close/volume. Loading the full
     universe just to filter it peaks at ~16GB."""
-    print()
-    print("=" * 80)
-    print("US UNIVERSE GATE (per-file scan)")
-    print("=" * 80)
+    banner("US UNIVERSE GATE (per-file scan)")
 
     rows = []
     for file in sorted(dir.glob("*.parquet")):
@@ -342,10 +331,7 @@ def main():
                               chunk_size=chunk_size, valuation_fn=compute_valuation_daily_us)
     del dividends
 
-    print()
-    print("=" * 80)
-    print("WRITING US MANIFEST & SPLIT CONFIG")
-    print("=" * 80)
+    banner("WRITING US MANIFEST & SPLIT CONFIG")
 
     # Share of each year's active 10-K/10-Q filers that is priced in this build. Optional:
     # skipped when the roster or crosswalk wasn't collected.
@@ -366,10 +352,11 @@ def main():
     manifest = write_manifest(
         dropped_no_fundamentals=dropped_no_fundamentals,
         survivorship_coverage=survivorship_coverage,
-        output_path=US_OUTPUT_PATH,
+        raw_dir=US_PRICES_DIR.parent,
         parquet_path=US_OUTPUT_PATH,
     )
-    write_split_config(pd.read_parquet(US_OUTPUT_PATH, columns=["trade_date"]), path=US_SPLIT_CONFIG_PATH)
+    write_split_config(pd.read_parquet(US_OUTPUT_PATH, columns=["trade_date"]), manifest["built_at"],
+                       path=US_SPLIT_CONFIG_PATH)
 
     print(f"Saved to: {US_OUTPUT_PATH}")
     print(f"Rows: {manifest['rows']}  Columns: {len(manifest['columns'])}")
