@@ -5,7 +5,10 @@ Lista única do que está em aberto, em ordem de prioridade. Atualizada em 2026-
 
 ## Onde estamos
 
-- **Código:** revisado em 2026-12-25. Todo build, backtest e coleta grava de que commit, versões e entradas veio.
+- **Código:** revisado em 2026-12-25, no branch `data-spec-tests`, ainda fora de `main`. Todo build, backtest e coleta grava de que
+  commit, versões e entradas veio.
+- **Coleta:** as mudanças de 2026-12-25 só foram testadas offline. Na primeira coleta ao vivo, usar poucos tickers (`--tickers`) e ler
+  `data/raw/br/collections.jsonl`, que lista o que falhou.
 - **Dados BR:** preços até 2026-12-22 e fundamentos até 2026-09-30. O dataset começa em 2010 e tem 1.589.359 linhas, 172
   colunas e 564 tickers.
 - **Pesquisa:** não há alpha. Com os labels e os dados corrigidos, o rank-IC é -0,03 (t -1,1); os 0,033 de antes eram lookahead.
@@ -107,9 +110,9 @@ deve ser reescrito: ele guarda os preços dos deslistados.
 
 - `~/backups/golden` (4,5 GB): datasets antigos, usados só nas comparações.
 
-**Não apague** `~/backups/finance_br_raw_2026-12-23.tar.gz`, que é a única cópia dos dados brutos atuais fora do repositório, nem
-`~/backups/checks_2026-12-23/`, com os scripts de conferência. Os dois `finance_br_*_2026-12-25.tar.gz` guardam os dividendos e
-fundamentos de antes dos reparos.
+**Não apague** `~/backups/finance_br_raw_2026-12-23.tar.gz`, a cópia mais recente dos dados brutos completos (não tem os reparos de
+25/12), nem `~/backups/checks_2026-12-23/`, com os scripts de conferência. Os dois `finance_br_*_2026-12-25.tar.gz` guardam os
+dividendos e fundamentos de antes dos reparos.
 
 ## Os 12 testes que falham com dados
 
